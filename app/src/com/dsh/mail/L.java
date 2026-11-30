@@ -313,6 +313,12 @@ public final class L {
         DICT.put("Разблокировать контакт?", "Unblock this contact?");
         DICT.put("Контакт разблокирован", "Contact unblocked");
         DICT.put("Нет заблокированных контактов", "No blocked contacts");
+        DICT.put("Выбрать изображение", "Choose image");
+        DICT.put("изображение", "image");
+        DICT.put("Разблокировать всех", "Unblock all");
+        DICT.put("Разблокировать всех?", "Unblock all?");
+        DICT.put("Будет разблокировано контактов: ", "Contacts to unblock: ");
+        DICT.put("Контакты разблокированы", "Contacts unblocked");
         DICT.put("Только вручную", "Manual only");
         DICT.put("Убрать фон", "Remove background");
         DICT.put("Удалить", "Delete");

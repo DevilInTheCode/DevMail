@@ -5,6 +5,13 @@ import android.app.AlertDialog;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.drawable.BitmapDrawable;
+import android.graphics.drawable.Drawable;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.LayerDrawable;
+import android.net.Uri;
 import android.graphics.Typeface;
 import android.os.Build;
 import android.os.Bundle;
@@ -18,6 +25,9 @@ import android.widget.SeekBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -152,6 +162,20 @@ public class MainActivity extends Activity {
                         confirmDeleteChat(it);
                     }
                 });
+        swipe.setReveal((row, dragging) -> {
+            final View layer = row.findViewById(R.id.swipeLayer);
+            if (layer == null) return;
+            if (dragging) {
+                layer.setVisibility(View.VISIBLE);
+            } else {
+                layer.postDelayed(new Runnable() {
+                    @Override
+                    public void run() {
+                        layer.setVisibility(View.INVISIBLE);
+                    }
+                }, 170);
+            }
+        });
         swipe.attach();
         listChats.setOnItemClickListener((p, v, pos, id) -> {
             if (selMode) {
@@ -210,8 +234,8 @@ public class MainActivity extends Activity {
         findViewById(R.id.btnLangEn).setOnClickListener(v -> pickLang(L.EN));
 
         findViewById(R.id.btnTheme).setOnClickListener(v -> showThemeList());
-        findViewById(R.id.btnListBg).setOnClickListener(v -> showListBgList());
-        findViewById(R.id.btnBlocked).setOnClickListener(v -> showBlockedList());
+        findViewById(R.id.btnListBg).setOnClickListener(v -> showListBgMenu());
+        findViewById(R.id.btnBlocked).setOnClickListener(v -> confirmUnblockAll());
         SeekBar seek = (SeekBar) findViewById(R.id.seekRowAlpha);
         seek.setMax(90);
         seek.setProgress(appPrefs().getInt("row_transparency", 0));
@@ -570,36 +594,148 @@ public class MainActivity extends Activity {
         return getSharedPreferences("devmail", MODE_PRIVATE);
     }
 
-    private static final int[] LIST_BG_VALUES = {
-            0, 0xFF101216, 0xFF000000, 0xFF0E1826, 0xFF0E1F18, 0xFF23101A, 0xFF171026};
-    private static final String[] LIST_BG_LABELS = {
-            "Как в теме", "Графит", "Чёрный", "Тёмно-синий", "Тёмно-зелёный", "Бордо", "Фиолетовый"};
+    private static final int REQ_LIST_BG = 31;
 
-    private void showListBgList() {
-        String[] names = new String[LIST_BG_LABELS.length];
-        for (int i = 0; i < LIST_BG_LABELS.length; i++) names[i] = L.t(LIST_BG_LABELS[i]);
+    private File listBgFile() {
+        return new File(getFilesDir(), "list_bg.jpg");
+    }
+
+    private String listBgPath() {
+        String path = appPrefs().getString("list_bg_image", null);
+        if (path == null || path.length() == 0) return null;
+        return new File(path).exists() ? path : null;
+    }
+
+    private void showListBgMenu() {
+        final boolean has = listBgPath() != null;
+        String[] items = has
+                ? new String[]{L.t("Выбрать изображение"), L.t("Убрать фон")}
+                : new String[]{L.t("Выбрать изображение")};
         new AlertDialog.Builder(this)
                 .setTitle(L.t("Фон списка"))
-                .setItems(names, (d, which) -> {
-                    appPrefs().edit().putInt("list_bg", LIST_BG_VALUES[which]).apply();
-                    applyListStyle();
+                .setItems(items, (d, w) -> {
+                    if (w == 0) pickListBg();
+                    else clearListBg();
                 })
                 .show();
     }
 
-    private void applyListStyle() {
-        int bg = appPrefs().getInt("list_bg", 0);
-        int index = 0;
-        for (int i = 0; i < LIST_BG_VALUES.length; i++) {
-            if (LIST_BG_VALUES[i] == bg) index = i;
+    private void pickListBg() {
+        Intent i = new Intent(Intent.ACTION_GET_CONTENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.setType("image/*");
+        try {
+            startActivityForResult(Intent.createChooser(i, L.t("Фон списка")), REQ_LIST_BG);
+        } catch (Exception e) {
+            Toast.makeText(this, L.t("Нет приложения галереи"), Toast.LENGTH_SHORT).show();
         }
+    }
+
+    @Override
+    protected void onActivityResult(int req, int res, Intent data) {
+        super.onActivityResult(req, res, data);
+        if (req != REQ_LIST_BG) return;
+        if (res == RESULT_OK && data != null && data.getData() != null) {
+            saveListBg(data.getData());
+        }
+    }
+
+    private void saveListBg(final Uri uri) {
+        Toast.makeText(this, L.t("Готовим фон…"), Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            try {
+                BitmapFactory.Options o = new BitmapFactory.Options();
+                o.inJustDecodeBounds = true;
+                InputStream probe = getContentResolver().openInputStream(uri);
+                BitmapFactory.decodeStream(probe, null, o);
+                probe.close();
+                if (o.outWidth <= 0 || o.outHeight <= 0) {
+                    throw new Exception(L.t("это не картинка"));
+                }
+                int sample = 1;
+                while (o.outWidth / (sample * 2) >= 1600 && o.outHeight / (sample * 2) >= 1600) {
+                    sample *= 2;
+                }
+                o.inJustDecodeBounds = false;
+                o.inSampleSize = sample;
+                InputStream in = getContentResolver().openInputStream(uri);
+                Bitmap bmp = BitmapFactory.decodeStream(in, null, o);
+                in.close();
+                if (bmp == null) throw new Exception(L.t("не удалось прочитать изображение"));
+                FileOutputStream out = new FileOutputStream(listBgFile());
+                bmp.compress(Bitmap.CompressFormat.JPEG, 90, out);
+                out.close();
+                bmp.recycle();
+                appPrefs().edit().putString("list_bg_image",
+                        listBgFile().getAbsolutePath()).apply();
+                runOnUiThread(() -> {
+                    applyListStyle();
+                    Toast.makeText(this, L.t("Фон установлен"), Toast.LENGTH_SHORT).show();
+                });
+            } catch (final Exception e) {
+                runOnUiThread(() -> Toast.makeText(this,
+                        L.t("Не удалось поставить фон: ") + e.getMessage(),
+                        Toast.LENGTH_LONG).show());
+            }
+        }).start();
+    }
+
+    private void clearListBg() {
+        String path = appPrefs().getString("list_bg_image", null);
+        if (path != null) {
+            try {
+                new File(path).delete();
+            } catch (Exception ignored) {
+            }
+        }
+        appPrefs().edit().remove("list_bg_image").apply();
+        applyListStyle();
+        Toast.makeText(this, L.t("Фон убран"), Toast.LENGTH_SHORT).show();
+    }
+
+    private Bitmap loadListBg(String path) {
+        BitmapFactory.Options o = new BitmapFactory.Options();
+        o.inJustDecodeBounds = true;
+        BitmapFactory.decodeFile(path, o);
+        int w = o.outWidth;
+        int h = o.outHeight;
+        if (w <= 0 || h <= 0) return null;
+        int sw = Math.max(1, getResources().getDisplayMetrics().widthPixels);
+        int sh = Math.max(1, getResources().getDisplayMetrics().heightPixels);
+        int sample = 1;
+        while (w / (sample * 2) >= sw && h / (sample * 2) >= sh) sample *= 2;
+        o.inJustDecodeBounds = false;
+        o.inSampleSize = sample;
+        return BitmapFactory.decodeFile(path, o);
+    }
+
+    private void applyListStyle() {
         if (listChats != null) {
-            int color = bg == 0 ? Ui.attr(this, R.attr.c_bg) : bg;
-            listChats.setBackgroundColor(color);
-            listChats.setCacheColorHint(color);
+            String path = listBgPath();
+            Bitmap bmp = null;
+            if (path != null) {
+                try {
+                    bmp = loadListBg(path);
+                } catch (Throwable ignored) {
+                }
+            }
+            if (bmp == null) {
+                int color = Ui.attr(this, R.attr.c_bg);
+                listChats.setBackgroundColor(color);
+                listChats.setCacheColorHint(color);
+            } else {
+                Drawable photo = new BitmapDrawable(getResources(), bmp);
+                GradientDrawable scrim = new GradientDrawable();
+                scrim.setColor(0x4D000000);
+                listChats.setBackground(new LayerDrawable(new Drawable[]{photo, scrim}));
+                listChats.setCacheColorHint(0);
+            }
         }
         TextView b = (TextView) findViewById(R.id.btnListBg);
-        if (b != null) b.setText(L.t("Фон списка") + ": " + L.t(LIST_BG_LABELS[index]));
+        if (b != null) {
+            b.setText(L.t("Фон списка") + ": "
+                    + (listBgPath() == null ? L.t("как в теме") : L.t("изображение")));
+        }
         applyRowAlpha();
         applyBlockedRow();
     }
@@ -608,40 +744,26 @@ public class MainActivity extends Activity {
         TextView t = (TextView) findViewById(R.id.btnBlocked);
         if (t == null || db == null) return;
         int n = db.blockedThreads().size();
-        t.setText(n > 0 ? L.t("Заблокированные") + ": " + n : L.t("Заблокированные"));
+        t.setText(n > 0 ? L.t("Разблокировать всех") + " (" + n + ")" : L.t("Разблокировать всех"));
     }
 
-    /** Список заблокированных: тап — разблокировать (иначе чат было бы не вернуть). */
-    private void showBlockedList() {
+    /** Одна кнопка вместо списка: имена всё равно неизвестны, проще снять блокировку со всех. */
+    private void confirmUnblockAll() {
         final List<String> keys = new ArrayList<String>(db.blockedThreads());
         if (keys.isEmpty()) {
             Toast.makeText(this, L.t("Нет заблокированных контактов"), Toast.LENGTH_SHORT).show();
             return;
         }
-        Map<String, String> names = db.chatNames();
-        final String[] labels = new String[keys.size()];
-        for (int i = 0; i < keys.size(); i++) {
-            String n = names.get(keys.get(i));
-            if (n == null || n.trim().length() == 0) n = Db.fallbackName(keys.get(i));
-            labels[i] = n;
-        }
         new AlertDialog.Builder(this)
-                .setTitle(L.t("Заблокированные"))
-                .setItems(labels, (d, which) -> {
-                    final String key = keys.get(which);
-                    new AlertDialog.Builder(this)
-                            .setTitle(labels[which])
-                            .setMessage(L.t("Разблокировать контакт?"))
-                            .setPositiveButton(L.t("Разблокировать"), (dd, ww) -> {
-                                db.setBlocked(key, false);
-                                applyBlockedRow();
-                                reload();
-                                Toast.makeText(this, L.t("Контакт разблокирован"),
-                                        Toast.LENGTH_SHORT).show();
-                            })
-                            .setNegativeButton(L.t("Отмена"), null)
-                            .show();
+                .setTitle(L.t("Разблокировать всех?"))
+                .setMessage(L.t("Будет разблокировано контактов: ") + keys.size())
+                .setPositiveButton(L.t("Разблокировать всех"), (d, w) -> {
+                    for (String key : keys) db.setBlocked(key, false);
+                    applyBlockedRow();
+                    reload();
+                    Toast.makeText(this, L.t("Контакты разблокированы"), Toast.LENGTH_SHORT).show();
                 })
+                .setNegativeButton(L.t("Отмена"), null)
                 .show();
     }
 

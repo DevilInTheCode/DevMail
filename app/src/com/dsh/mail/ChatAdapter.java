@@ -92,9 +92,15 @@ public class ChatAdapter extends BaseAdapter {
 
         View content = v.findViewById(R.id.rowContent);
         content.setTranslationX(0);
-        content.setAlpha(rowAlpha);
+        content.setAlpha(1f);
+        View swipeLayer = v.findViewById(R.id.swipeLayer);
+        if (swipeLayer != null) swipeLayer.setVisibility(View.INVISIBLE);
         content.setBackgroundResource(selected.contains(it.threadKey)
                 ? R.drawable.row_chat_sel : R.drawable.row_chat);
+        android.graphics.drawable.Drawable cardBg = content.getBackground();
+        if (cardBg != null) {
+            cardBg.mutate().setAlpha(Math.round(rowAlpha * 255f));
+        }
 
         TextView avatar = (TextView) v.findViewById(R.id.avatar);
         avatar.setText(Ui.initials(it.name, it.email));

@@ -23,6 +23,11 @@ public class ListSwipe implements View.OnTouchListener {
         void onSwipe(int position, int dir);
     }
 
+    /** Показать/скрыть подложку свайпа: при прозрачных плитках её нельзя держать открытой. */
+    public interface Reveal {
+        void onDrag(View row, boolean dragging);
+    }
+
     private final ListView list;
     private final boolean rightOnly;
     /** Свайп вправо срабатывает сразу, без сдвига и «выделения» строки. */
@@ -39,6 +44,8 @@ public class ListSwipe implements View.OnTouchListener {
     private int instantPos = -1;
     private int shift;
     private View moving;
+    private View movingRow;
+    private Reveal reveal;
     private int pos = -1;
 
     public ListSwipe(ListView list, boolean rightOnly, Content content, Callback cb) {
@@ -54,6 +61,10 @@ public class ListSwipe implements View.OnTouchListener {
         this.cb = cb;
         this.slop = ViewConfiguration.get(list.getContext()).getScaledTouchSlop();
         this.maxShift = Ui.dp(list.getContext(), 104);
+    }
+
+    public void setReveal(Reveal r) {
+        reveal = r;
     }
 
     /** Идёт ли сейчас горизонтальный жест (долгое нажатие надо игнорировать). */
@@ -105,6 +116,8 @@ public class ListSwipe implements View.OnTouchListener {
                     View target = content.of(row);
                     if (target == null) return false;
                     moving = target;
+                    movingRow = row;
+                    if (reveal != null) reveal.onDrag(row, true);
                     pos = p;
                     active = true;
                     startX = e.getX();
@@ -142,6 +155,8 @@ public class ListSwipe implements View.OnTouchListener {
                 int dir = shift > 0 ? 1 : -1;
                 int p = pos;
                 moving = null;
+                if (reveal != null && movingRow != null) reveal.onDrag(movingRow, false);
+                movingRow = null;
                 pos = -1;
                 shift = 0;
                 if (fire) {

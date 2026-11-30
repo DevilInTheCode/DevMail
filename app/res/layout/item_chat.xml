@@ -8,8 +8,10 @@
     android:paddingBottom="3dp">
 
     <FrameLayout
+        android:id="@+id/swipeLayer"
         android:layout_width="match_parent"
-        android:layout_height="match_parent">
+        android:layout_height="match_parent"
+        android:visibility="invisible">
 
         <LinearLayout
             android:layout_width="104dp"
