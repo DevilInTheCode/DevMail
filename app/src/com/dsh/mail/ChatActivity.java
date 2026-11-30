@@ -177,7 +177,7 @@ public class ChatActivity extends Activity {
         btnDown = findViewById(R.id.btnDown);
         btnDownCount = (TextView) findViewById(R.id.btnDownCount);
         floatDate.setOnClickListener(v -> showDatePicker());
-        btnDown.setOnClickListener(v -> scrollToBottom());
+        btnDown.setOnClickListener(v -> scrollDownAction());
         list.setOnScrollListener(new AbsListView.OnScrollListener() {
             @Override
             public void onScrollStateChanged(AbsListView view, int state) {
@@ -252,17 +252,51 @@ public class ChatActivity extends Activity {
         readMark = newMark;
         load();
         applyChatBg();
+        setupContactBar();
+    }
+
+    /** Плашка «Новый контакт»: принять или заблокировать, как в Telegram. */
+    private void setupContactBar() {
+        final View bar = findViewById(R.id.contactBar);
+        if (bar == null) return;
+        if (debugChat || db.isBlocked(threadKey) || db.isAccepted(threadKey) || db.hasOutgoing(threadKey)) {
+            bar.setVisibility(View.GONE);
+            return;
+        }
+        bar.setVisibility(View.VISIBLE);
+        findViewById(R.id.btnAcceptContact).setOnClickListener(v -> {
+            db.setAccepted(threadKey, true);
+            bar.setVisibility(View.GONE);
+            Toast.makeText(this, L.t("Контакт принят"), Toast.LENGTH_SHORT).show();
+        });
+        findViewById(R.id.btnBlockContact).setOnClickListener(v -> confirmBlock());
+    }
+
+    private void confirmBlock() {
+        new AlertDialog.Builder(this)
+                .setTitle(L.t("Заблокировать контакт?"))
+                .setMessage(L.t("Чат исчезнет из списка, уведомления по нему приходить не будут."))
+                .setPositiveButton(L.t("Заблокировать"), (d, w) -> {
+                    db.setBlocked(threadKey, true);
+                    Notifier.cancelThread(this, threadKey);
+                    Toast.makeText(this, L.t("Контакт заблокирован"), Toast.LENGTH_SHORT).show();
+                    finish();
+                })
+                .setNegativeButton(L.t("Отмена"), null)
+                .show();
     }
 
     private void showChatMenu() {
         final boolean pinned = db.isPinned(threadKey);
         final boolean muted = db.isMuted(threadKey);
+        final boolean blocked = db.isBlocked(threadKey);
         final String[] items = {
                 pinned ? L.t("Открепить") : L.t("Закрепить"),
                 muted ? L.t("Включить звук") : L.t("Без звука"),
                 L.t("Переименовать чат"),
                 L.t("Фон чата из галереи"),
                 L.t("Убрать фон"),
+                blocked ? L.t("Разблокировать") : L.t("Заблокировать"),
                 L.t("Экспорт переписки")};
         new AlertDialog.Builder(this)
                 .setTitle(peerName)
@@ -281,6 +315,14 @@ public class ChatActivity extends Activity {
                         pickBg();
                     } else if (w == 4) {
                         clearBg();
+                    } else if (w == 5) {
+                        if (blocked) {
+                            db.setBlocked(threadKey, false);
+                            Toast.makeText(this, L.t("Контакт разблокирован"),
+                                    Toast.LENGTH_SHORT).show();
+                        } else {
+                            confirmBlock();
+                        }
                     } else {
                         exportChat();
                     }
@@ -828,6 +870,19 @@ public class ChatActivity extends Activity {
         floatDate.setEnabled(show);
         floatDate.animate().alpha(show ? 1f : 0f)
                 .translationY(show ? 0 : -Ui.dp(this, 6)).setDuration(150).start();
+    }
+
+    /** Стрелка вниз: к первому непрочитанному, а если новых нет — в конец переписки. */
+    private void scrollDownAction() {
+        if (adapter != null) {
+            int div = adapter.newDividerPos();
+            if (div >= 0) {
+                jumpTo(div, Ui.dp(this, 10));
+                updateScrollUi();
+                return;
+            }
+        }
+        scrollToBottom();
     }
 
     private void scrollToBottom() {

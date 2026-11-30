@@ -90,6 +90,49 @@
         android:background="?attr/c_divider" />
 
     <LinearLayout
+        android:id="@+id/contactBar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:background="?attr/c_bar"
+        android:paddingLeft="12dp"
+        android:paddingRight="12dp"
+        android:paddingTop="8dp"
+        android:paddingBottom="6dp"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/contactBarTitle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/new_contact"
+            android:textSize="14sp"
+            android:textStyle="bold"
+            android:textColor="?attr/c_text" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/btnAcceptContact"
+                style="@style/Chip"
+                android:text="@string/accept_contact"
+                android:textStyle="bold"
+                android:textColor="?attr/c_accent" />
+
+            <TextView
+                android:id="@+id/btnBlockContact"
+                style="@style/Chip"
+                android:text="@string/block_contact"
+                android:textStyle="bold"
+                android:textColor="?attr/c_danger" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <LinearLayout
         android:id="@+id/chatSearchBar"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"

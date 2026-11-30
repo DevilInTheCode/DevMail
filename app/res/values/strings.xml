@@ -14,4 +14,7 @@
     <string name="save">Сохранить</string>
     <string name="search_hint">Поиск по чатам и письмам</string>
     <string name="search_chat_hint">Поиск в переписке</string>
+    <string name="new_contact">Новый контакт</string>
+    <string name="accept_contact">Принять контакт</string>
+    <string name="block_contact">Заблокировать</string>
 </resources>

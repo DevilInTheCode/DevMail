@@ -232,6 +232,35 @@
                     android:textSize="14sp"
                     android:textColor="?attr/c_text" />
 
+                <TextView
+                    android:id="@+id/btnListBg"
+                    style="@style/Card"
+                    android:textSize="14sp"
+                    android:textColor="?attr/c_text" />
+
+                <TextView
+                    android:id="@+id/lblRowAlpha"
+                    style="@style/Card"
+                    android:textSize="14sp"
+                    android:textColor="?attr/c_text" />
+
+                <SeekBar
+                    android:id="@+id/seekRowAlpha"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginLeft="12dp"
+                    android:layout_marginRight="12dp"
+                    android:layout_marginBottom="6dp"
+                    android:max="90"
+                    android:paddingLeft="10dp"
+                    android:paddingRight="10dp" />
+
+                <TextView
+                    android:id="@+id/btnBlocked"
+                    style="@style/Card"
+                    android:textSize="14sp"
+                    android:textColor="?attr/c_text" />
+
                 <TextView style="@style/Section" android:text="ЯЗЫК" />
 
                 <LinearLayout

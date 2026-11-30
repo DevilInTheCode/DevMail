@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.graphics.Typeface;
 import android.os.Build;
 import android.os.Bundle;
@@ -13,6 +14,7 @@ import android.view.View;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ListView;
+import android.widget.SeekBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -208,6 +210,26 @@ public class MainActivity extends Activity {
         findViewById(R.id.btnLangEn).setOnClickListener(v -> pickLang(L.EN));
 
         findViewById(R.id.btnTheme).setOnClickListener(v -> showThemeList());
+        findViewById(R.id.btnListBg).setOnClickListener(v -> showListBgList());
+        findViewById(R.id.btnBlocked).setOnClickListener(v -> showBlockedList());
+        SeekBar seek = (SeekBar) findViewById(R.id.seekRowAlpha);
+        seek.setMax(90);
+        seek.setProgress(appPrefs().getInt("row_transparency", 0));
+        seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar sb, int progress, boolean fromUser) {
+                appPrefs().edit().putInt("row_transparency", progress).apply();
+                applyRowAlpha();
+            }
+
+            @Override
+            public void onStartTrackingTouch(SeekBar sb) {
+            }
+
+            @Override
+            public void onStopTrackingTouch(SeekBar sb) {
+            }
+        });
 
         if (Build.VERSION.SDK_INT >= 33) {
             try {
@@ -223,6 +245,7 @@ public class MainActivity extends Activity {
         showTab(tab);
         reload();
         applyThemeChips();
+        applyListStyle();
         applyLangChips();
         applyAutoDl();
         applyJournal();
@@ -541,6 +564,95 @@ public class MainActivity extends Activity {
     private void applyThemeChips() {
         TextView t = (TextView) findViewById(R.id.btnTheme);
         t.setText(L.t("Тема оформления") + ": " + Themes.name(this, Themes.current(this)));
+    }
+
+    private SharedPreferences appPrefs() {
+        return getSharedPreferences("devmail", MODE_PRIVATE);
+    }
+
+    private static final int[] LIST_BG_VALUES = {
+            0, 0xFF101216, 0xFF000000, 0xFF0E1826, 0xFF0E1F18, 0xFF23101A, 0xFF171026};
+    private static final String[] LIST_BG_LABELS = {
+            "Как в теме", "Графит", "Чёрный", "Тёмно-синий", "Тёмно-зелёный", "Бордо", "Фиолетовый"};
+
+    private void showListBgList() {
+        String[] names = new String[LIST_BG_LABELS.length];
+        for (int i = 0; i < LIST_BG_LABELS.length; i++) names[i] = L.t(LIST_BG_LABELS[i]);
+        new AlertDialog.Builder(this)
+                .setTitle(L.t("Фон списка"))
+                .setItems(names, (d, which) -> {
+                    appPrefs().edit().putInt("list_bg", LIST_BG_VALUES[which]).apply();
+                    applyListStyle();
+                })
+                .show();
+    }
+
+    private void applyListStyle() {
+        int bg = appPrefs().getInt("list_bg", 0);
+        int index = 0;
+        for (int i = 0; i < LIST_BG_VALUES.length; i++) {
+            if (LIST_BG_VALUES[i] == bg) index = i;
+        }
+        if (listChats != null) {
+            int color = bg == 0 ? Ui.attr(this, R.attr.c_bg) : bg;
+            listChats.setBackgroundColor(color);
+            listChats.setCacheColorHint(color);
+        }
+        TextView b = (TextView) findViewById(R.id.btnListBg);
+        if (b != null) b.setText(L.t("Фон списка") + ": " + L.t(LIST_BG_LABELS[index]));
+        applyRowAlpha();
+        applyBlockedRow();
+    }
+
+    private void applyBlockedRow() {
+        TextView t = (TextView) findViewById(R.id.btnBlocked);
+        if (t == null || db == null) return;
+        int n = db.blockedThreads().size();
+        t.setText(n > 0 ? L.t("Заблокированные") + ": " + n : L.t("Заблокированные"));
+    }
+
+    /** Список заблокированных: тап — разблокировать (иначе чат было бы не вернуть). */
+    private void showBlockedList() {
+        final List<String> keys = new ArrayList<String>(db.blockedThreads());
+        if (keys.isEmpty()) {
+            Toast.makeText(this, L.t("Нет заблокированных контактов"), Toast.LENGTH_SHORT).show();
+            return;
+        }
+        Map<String, String> names = db.chatNames();
+        final String[] labels = new String[keys.size()];
+        for (int i = 0; i < keys.size(); i++) {
+            String n = names.get(keys.get(i));
+            if (n == null || n.trim().length() == 0) n = Db.fallbackName(keys.get(i));
+            labels[i] = n;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle(L.t("Заблокированные"))
+                .setItems(labels, (d, which) -> {
+                    final String key = keys.get(which);
+                    new AlertDialog.Builder(this)
+                            .setTitle(labels[which])
+                            .setMessage(L.t("Разблокировать контакт?"))
+                            .setPositiveButton(L.t("Разблокировать"), (dd, ww) -> {
+                                db.setBlocked(key, false);
+                                applyBlockedRow();
+                                reload();
+                                Toast.makeText(this, L.t("Контакт разблокирован"),
+                                        Toast.LENGTH_SHORT).show();
+                            })
+                            .setNegativeButton(L.t("Отмена"), null)
+                            .show();
+                })
+                .show();
+    }
+
+    private void applyRowAlpha() {
+        int t = Math.max(0, Math.min(90, appPrefs().getInt("row_transparency", 0)));
+        if (chatAdapter != null) {
+            chatAdapter.setRowAlpha(1f - t / 100f);
+            chatAdapter.notifyDataSetChanged();
+        }
+        TextView l = (TextView) findViewById(R.id.lblRowAlpha);
+        if (l != null) l.setText(L.t("Прозрачность плиток") + ": " + t + "%");
     }
 
     private void showChatMenu(final ChatItem it) {

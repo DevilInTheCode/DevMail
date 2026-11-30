@@ -291,6 +291,28 @@ public final class L {
         DICT.put("Текст письма", "Message text");
         DICT.put("Тема", "Subject");
         DICT.put("Тема оформления", "Appearance");
+        DICT.put("Новый контакт", "New contact");
+        DICT.put("Принять контакт", "Accept contact");
+        DICT.put("Заблокировать", "Block");
+        DICT.put("Заблокировать контакт?", "Block this contact?");
+        DICT.put("Чат исчезнет из списка, уведомления по нему приходить не будут.",
+                "The chat will disappear from the list and notifications will stop.");
+        DICT.put("Контакт принят", "Contact accepted");
+        DICT.put("Контакт заблокирован", "Contact blocked");
+        DICT.put("Фон списка", "Chat list background");
+        DICT.put("Прозрачность плиток", "Tile transparency");
+        DICT.put("Как в теме", "Follow theme");
+        DICT.put("Графит", "Graphite");
+        DICT.put("Чёрный", "Black");
+        DICT.put("Тёмно-синий", "Dark blue");
+        DICT.put("Тёмно-зелёный", "Dark green");
+        DICT.put("Бордо", "Burgundy");
+        DICT.put("Фиолетовый", "Purple");
+        DICT.put("Заблокированные", "Blocked");
+        DICT.put("Разблокировать", "Unblock");
+        DICT.put("Разблокировать контакт?", "Unblock this contact?");
+        DICT.put("Контакт разблокирован", "Contact unblocked");
+        DICT.put("Нет заблокированных контактов", "No blocked contacts");
         DICT.put("Только вручную", "Manual only");
         DICT.put("Убрать фон", "Remove background");
         DICT.put("Удалить", "Delete");

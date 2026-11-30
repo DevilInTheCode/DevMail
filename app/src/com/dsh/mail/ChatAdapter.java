@@ -33,6 +33,13 @@ public class ChatAdapter extends BaseAdapter {
     }
 
     private Map<String, String> drafts = new HashMap<String, String>();
+    /** 1 — плитки непрозрачные, меньше — сквозь них виден фон списка. */
+    private float rowAlpha = 1f;
+
+    public void setRowAlpha(float a) {
+        rowAlpha = Math.max(0.1f, Math.min(1f, a));
+    }
+
     private final Set<String> selected = new HashSet<String>();
     private boolean showAccount;
 
@@ -85,6 +92,7 @@ public class ChatAdapter extends BaseAdapter {
 
         View content = v.findViewById(R.id.rowContent);
         content.setTranslationX(0);
+        content.setAlpha(rowAlpha);
         content.setBackgroundResource(selected.contains(it.threadKey)
                 ? R.drawable.row_chat_sel : R.drawable.row_chat);
 

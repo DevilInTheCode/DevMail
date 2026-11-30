@@ -15,7 +15,7 @@ import java.util.Map;
 public class Db extends SQLiteOpenHelper {
 
     private static final String NAME = "mail.db";
-    private static final int VERSION = 11;
+    private static final int VERSION = 12;
 
     private final Context appCtx;
 
@@ -41,7 +41,8 @@ public class Db extends SQLiteOpenHelper {
         d.execSQL("CREATE TABLE reads (thread_key TEXT PRIMARY KEY, ts INTEGER, last_id INTEGER DEFAULT 0)");
         d.execSQL("CREATE TABLE deleted_chats (thread_key TEXT PRIMARY KEY, ts INTEGER)");
         d.execSQL("CREATE TABLE chat_names (thread_key TEXT PRIMARY KEY, name TEXT, bg TEXT)");
-        d.execSQL("CREATE TABLE chat_flags (thread_key TEXT PRIMARY KEY, pinned INTEGER DEFAULT 0, muted INTEGER DEFAULT 0)");
+        d.execSQL("CREATE TABLE chat_flags (thread_key TEXT PRIMARY KEY, pinned INTEGER DEFAULT 0, muted INTEGER DEFAULT 0,"
+                + " blocked INTEGER DEFAULT 0, accepted INTEGER DEFAULT 0)");
         d.execSQL("CREATE TABLE attachments (id INTEGER PRIMARY KEY AUTOINCREMENT, message_id INTEGER,"
                 + " part INTEGER, name TEXT, mime TEXT, size INTEGER, path TEXT,"
                 + " state INTEGER DEFAULT 0, width INTEGER DEFAULT 0, height INTEGER DEFAULT 0)");
@@ -174,6 +175,16 @@ public class Db extends SQLiteOpenHelper {
                 d.execSQL("ALTER TABLE attachments ADD COLUMN state INTEGER DEFAULT 0");
                 d.execSQL("ALTER TABLE attachments ADD COLUMN width INTEGER DEFAULT 0");
                 d.execSQL("ALTER TABLE attachments ADD COLUMN height INTEGER DEFAULT 0");
+            } catch (Exception ignored) {
+            }
+        }
+        if (oldV < 12) {
+            try {
+                d.execSQL("ALTER TABLE chat_flags ADD COLUMN blocked INTEGER DEFAULT 0");
+            } catch (Exception ignored) {
+            }
+            try {
+                d.execSQL("ALTER TABLE chat_flags ADD COLUMN accepted INTEGER DEFAULT 0");
             } catch (Exception ignored) {
             }
         }
@@ -560,6 +571,12 @@ public class Db extends SQLiteOpenHelper {
                 it.name = fallbackName(it.threadKey);
             }
         }
+        java.util.Set<String> blocked = blockedThreads();
+        if (!blocked.isEmpty()) {
+            for (int i = out.size() - 1; i >= 0; i--) {
+                if (blocked.contains(out.get(i).threadKey)) out.remove(i);
+            }
+        }
         return out;
     }
 
@@ -667,6 +684,7 @@ public class Db extends SQLiteOpenHelper {
         String s = q == null ? "" : q.trim();
         String needle = norm(s);
         if (needle == null || needle.length() == 0) return out;
+        java.util.Set<String> blocked = blockedThreads();
         Cursor c = getReadableDatabase().rawQuery(
                 "SELECT id, thread_key, peer_name, peer_email, subject, snippet, body, date,"
                         + " account_id FROM messages ORDER BY date DESC", null);
@@ -676,6 +694,7 @@ public class Db extends SQLiteOpenHelper {
                 long id = c.getLong(0);
                 String threadKey = c.getString(1);
                 if (threadKey == null) continue;
+                if (blocked.contains(threadKey)) continue;
                 String peerName = c.getString(2);
                 String peerEmail = c.getString(3);
                 String subject = c.getString(4);
@@ -771,6 +790,54 @@ public class Db extends SQLiteOpenHelper {
                 new Object[]{key});
         getWritableDatabase().execSQL("UPDATE chat_flags SET muted=? WHERE thread_key=?",
                 new Object[]{on ? 1 : 0, key});
+    }
+
+    private void setFlag(String key, String col, boolean on) {
+        getWritableDatabase().execSQL("INSERT OR IGNORE INTO chat_flags(thread_key) VALUES(?)",
+                new Object[]{key});
+        getWritableDatabase().execSQL("UPDATE chat_flags SET " + col + "=? WHERE thread_key=?",
+                new Object[]{on ? 1 : 0, key});
+    }
+
+    public boolean isBlocked(String key) {
+        return flag(key, "blocked");
+    }
+
+    public void setBlocked(String key, boolean on) {
+        setFlag(key, "blocked", on);
+    }
+
+    public boolean isAccepted(String key) {
+        return flag(key, "accepted");
+    }
+
+    public void setAccepted(String key, boolean on) {
+        setFlag(key, "accepted", on);
+    }
+
+    /** Ключи заблокированных чатов: их не показываем в списке и не ищем по ним. */
+    public java.util.Set<String> blockedThreads() {
+        java.util.Set<String> out = new java.util.HashSet<String>();
+        Cursor c = getReadableDatabase().rawQuery(
+                "SELECT thread_key FROM chat_flags WHERE blocked=1", null);
+        try {
+            while (c.moveToNext()) out.add(c.getString(0));
+        } finally {
+            c.close();
+        }
+        return out;
+    }
+
+    /** Есть ли в чате хотя бы одно отправленное письмо (контакт уже знаком). */
+    public boolean hasOutgoing(String key) {
+        Cursor c = getReadableDatabase().rawQuery(
+                "SELECT COUNT(*) FROM messages WHERE thread_key=? AND outgoing=1", new String[]{key});
+        try {
+            if (c.moveToFirst()) return c.getInt(0) > 0;
+        } finally {
+            c.close();
+        }
+        return false;
     }
 
     /** id последнего просмотренного письма в чате (для разделителя «Новые сообщения»). */
