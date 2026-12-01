@@ -15,7 +15,7 @@ import java.util.Map;
 public class Db extends SQLiteOpenHelper {
 
     private static final String NAME = "mail.db";
-    private static final int VERSION = 14;
+    private static final int VERSION = 15;
 
     private final Context appCtx;
 
@@ -46,13 +46,21 @@ public class Db extends SQLiteOpenHelper {
                 + " blocked INTEGER DEFAULT 0, accepted INTEGER DEFAULT 0)");
         d.execSQL("CREATE TABLE attachments (id INTEGER PRIMARY KEY AUTOINCREMENT, message_id INTEGER,"
                 + " part INTEGER, name TEXT, mime TEXT, size INTEGER, path TEXT,"
-                + " state INTEGER DEFAULT 0, width INTEGER DEFAULT 0, height INTEGER DEFAULT 0)");
+                + " state INTEGER DEFAULT 0, width INTEGER DEFAULT 0, height INTEGER DEFAULT 0,"
+                + " enc INTEGER DEFAULT 0)");
         d.execSQL("CREATE TABLE crypto (thread_key TEXT PRIMARY KEY, key TEXT, peer_email TEXT,"
                 + " enabled INTEGER DEFAULT 1)");
     }
 
     @Override
     public void onUpgrade(SQLiteDatabase d, int oldV, int newV) {
+        if (oldV < 15) {
+            // Шифрованные вложения: контейнер .bin, имя и тип внутри шифротекста.
+            try {
+                d.execSQL("ALTER TABLE attachments ADD COLUMN enc INTEGER DEFAULT 0");
+            } catch (Exception ignored) {
+            }
+        }
         if (oldV < 14) {
             // Сквозное шифрование: признак «письмо зашифровано» и сырой блок
             // для повторной расшифровки после обмена ключом.
@@ -1320,6 +1328,7 @@ public class Db extends SQLiteOpenHelper {
         v.put("state", a.state);
         v.put("width", a.width);
         v.put("height", a.height);
+        v.put("enc", a.enc ? 1 : 0);
         a.id = getWritableDatabase().insert("attachments", null, v);
     }
 
@@ -1338,6 +1347,49 @@ public class Db extends SQLiteOpenHelper {
         v.put("width", 0);
         v.put("height", 0);
         getWritableDatabase().update("attachments", v, null, null);
+    }
+
+    /** Вложения-контейнеры (.bin) переписки: после обмена ключом им можно вернуть имена. */
+    public List<AttachmentInfo> encryptedAttachments(String threadKey) {
+        List<AttachmentInfo> out = new ArrayList<AttachmentInfo>();
+        Cursor c = getReadableDatabase().rawQuery(
+                "SELECT a.id,a.message_id,a.part,a.name,a.mime,a.size,a.path,a.state,"
+                        + " a.width,a.height,a.enc,m.raw_path"
+                        + " FROM attachments a JOIN messages m ON a.message_id=m.id"
+                        + " WHERE m.thread_key=? AND a.state=0 AND a.name LIKE '%.bin'",
+                new String[]{threadKey});
+        try {
+            while (c.moveToNext()) {
+                AttachmentInfo a = new AttachmentInfo();
+                a.id = c.getLong(0);
+                a.messageId = c.getLong(1);
+                a.part = c.getInt(2);
+                a.name = c.getString(3);
+                a.mime = c.getString(4);
+                a.size = c.getLong(5);
+                a.path = c.getString(6);
+                a.state = c.getInt(7);
+                a.width = c.getInt(8);
+                a.height = c.getInt(9);
+                a.enc = c.getInt(10) == 1;
+                a.rawPath = c.getString(11);
+                out.add(a);
+            }
+        } catch (Exception ignored) {
+        } finally {
+            c.close();
+        }
+        return out;
+    }
+
+    /** Ставит вложению новое имя/тип (после расшифровки контейнера). */
+    public void renameAttachment(long id, String name, String mime, long size, boolean enc) {
+        ContentValues v = new ContentValues();
+        v.put("name", name);
+        v.put("mime", mime);
+        if (size > 0) v.put("size", size);
+        v.put("enc", enc ? 1 : 0);
+        getWritableDatabase().update("attachments", v, "id=?", new String[]{String.valueOf(id)});
     }
 
     /** Пути всех скачанных вложений переписки. */
@@ -1360,6 +1412,8 @@ public class Db extends SQLiteOpenHelper {
     /** Обновляет путь/размер картинки после скачивания или сжатия. */
     public void updateAttachment(AttachmentInfo a) {
         ContentValues v = new ContentValues();
+        v.put("name", a.name);
+        v.put("enc", a.enc ? 1 : 0);
         v.put("path", a.path);
         v.put("state", a.state);
         v.put("size", a.size);
@@ -1373,7 +1427,7 @@ public class Db extends SQLiteOpenHelper {
     public List<AttachmentInfo> attachments(long messageId) {
         List<AttachmentInfo> out = new ArrayList<AttachmentInfo>();
         Cursor c = getReadableDatabase().rawQuery(
-                "SELECT id,message_id,part,name,mime,size,path,state,width,height"
+                "SELECT id,message_id,part,name,mime,size,path,state,width,height,enc"
                         + " FROM attachments WHERE message_id=? ORDER BY id",
                 new String[]{String.valueOf(messageId)});
         try {
@@ -1389,6 +1443,7 @@ public class Db extends SQLiteOpenHelper {
                 a.state = c.getInt(7);
                 a.width = c.getInt(8);
                 a.height = c.getInt(9);
+                a.enc = c.getInt(10) == 1;
                 out.add(a);
             }
         } finally {

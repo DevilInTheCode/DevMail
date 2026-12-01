@@ -313,7 +313,10 @@ public class ChatActivity extends Activity {
             // Письма, пришедшие до обмена ключом, расшифровываем, как только ключ
             // появился; заодно ставим замочек в шапке, если шифрование включено.
             String ck = db.chatKey(threadKey);
-            if (ck != null && db.retryDecrypt(threadKey, ck) > 0) load();
+            if (ck != null) {
+                AttachStore.repairNames(this, db, threadKey, ck);
+                if (db.retryDecrypt(threadKey, ck) > 0) load();
+            }
             applyEncUi();
         }
     }
@@ -586,6 +589,7 @@ public class ChatActivity extends Activity {
         if (thk.equals(threadKey) || peer.equals(peerEmail.toLowerCase(Locale.ROOT))) {
             db.setChatKey(threadKey, key, true);
             db.setAccepted(threadKey, true);
+            AttachStore.repairNames(this, db, threadKey, key);
             db.retryDecrypt(threadKey, key);
             applyEncUi();
             load();
@@ -1999,6 +2003,24 @@ public class ChatActivity extends Activity {
             qText = "";
         }
 
+        // Шифрованные вложения после base64 «толстеют» на треть, а сервер режет
+        // письмо по своему лимиту (25 МБ mail.ru/gmail/yandex, 20 МБ outlook).
+        // Проверяем до очистки поля, чтобы текст не пропал.
+        if (encOn()) {
+            long total = 0;
+            for (File f : fAtts) {
+                if (f != null && f.exists()) total += f.length();
+            }
+            long limit = E2EAttach.maxRawFor(fAcc.smtpHost);
+            if (total > limit) {
+                Toast.makeText(this, L.t("Слишком большие вложения для шифрования: ")
+                        + E2EAttach.mb(total) + L.t(" МБ, сервер примет не больше ")
+                        + E2EAttach.mb(limit) + L.t(" МБ (base64 добавляет треть)"),
+                        Toast.LENGTH_LONG).show();
+                return;
+            }
+        }
+
         input.setText("");
         pendingAttach.clear();
         renderAttachList();
@@ -2034,10 +2056,9 @@ public class ChatActivity extends Activity {
         loc.quoteAuthor = qAuthor;
         loc.quoteText = qText;
         loc.state = MailMessage.ST_SENDING;
-        // Шифруется только тело (текст и цитата). Письмо из одних вложений
-        // уходит как обычное — и пузырь не должен выглядеть шифрованным.
-        boolean quoteHas = qText != null && qText.trim().length() > 0;
-        loc.enc = encOn() && (fText.length() > 0 || quoteHas);
+        // При включённом шифровании шифруется всё письмо: тело (даже пустое)
+        // и вложения — контейнерами .bin.
+        loc.enc = encOn();
         final long localId = db.insertMessage(loc);
         if (localId > 0 && !fAtts.isEmpty()) {
             // Сохраняем копии вложений локально: пузырь сразу показывает картинку

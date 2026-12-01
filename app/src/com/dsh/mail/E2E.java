@@ -52,6 +52,11 @@ public final class E2E {
         return base64(k);
     }
 
+    /** Сырые 32 байта ключа или null. */
+    public static byte[] rawKey(String key) {
+        return decodeKey(key);
+    }
+
     public static boolean validKey(String key) {
         return decodeKey(key) != null;
     }

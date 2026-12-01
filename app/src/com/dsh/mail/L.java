@@ -423,6 +423,18 @@ public final class L {
         DICT.put("Сначала обменяйтесь ключами: QR-код или ссылка",
                 "Exchange keys first: QR code or invite link");
         DICT.put("Показать мой QR-код", "Show my QR code");
+        // Шифрование вложений
+        DICT.put("нет ключа шифрования", "no encryption key");
+        DICT.put("файл не найден", "file not found");
+        DICT.put("пустой файл", "empty file");
+        DICT.put("Не удалось зашифровать письмо", "Could not encrypt the message");
+        DICT.put("Вложения больше ", "Attachments are bigger than ");
+        DICT.put(" МБ — сервер не пропустит письмо после шифрования и base64",
+                " MB — the server will reject the message after encryption and base64");
+        DICT.put("Слишком большие вложения для шифрования: ",
+                "Attachments are too big to encrypt: ");
+        DICT.put(" МБ, сервер примет не больше ", " MB, the server accepts at most ");
+        DICT.put(" МБ (base64 добавляет треть)", " MB (base64 adds a third)");
         DICT.put("Поделиться ссылкой", "Share invite link");
         DICT.put("Сканировать QR-код", "Scan QR code");
         DICT.put("Вставить из буфера", "Paste from clipboard");

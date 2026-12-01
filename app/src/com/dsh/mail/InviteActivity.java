@@ -44,6 +44,7 @@ public class InviteActivity extends Activity {
         String peer = email.trim().toLowerCase(Locale.ROOT);
         String threadKey = acc.id + "|" + peer;
         db.setChatKey(threadKey, key, true);
+        AttachStore.repairNames(this, db, threadKey, key);
         db.setAccepted(threadKey, true);
         db.retryDecrypt(threadKey, key);
 

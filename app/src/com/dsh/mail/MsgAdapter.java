@@ -94,7 +94,7 @@ public class MsgAdapter extends BaseAdapter {
                     row.setTextColor(Ui.attr(ctx, R.attr.c_text));
                     row.setBackgroundResource(R.drawable.chip_bg);
                     row.setPadding(dp(10), dp(7), dp(10), dp(7));
-                    StringBuilder sb = new StringBuilder("🎤 ").append(a.name);
+                    StringBuilder sb = new StringBuilder(a.enc ? "🔒 " : "🎤 ").append(a.name);
                     String sz = a.prettySize();
                     if (sz.length() > 0) sb.append(" · ").append(sz);
                     sb.append(" · ⬇ ").append(L.t("Загрузить"));
@@ -134,7 +134,7 @@ public class MsgAdapter extends BaseAdapter {
                 row.setBackgroundResource(R.drawable.chip_bg);
                 row.setPadding(dp(10), dp(7), dp(10), dp(7));
                 StringBuilder sb = new StringBuilder();
-                sb.append(a.isImage() ? "🖼 " : "📎 ").append(a.name);
+                sb.append(a.enc ? "🔒 " : (a.isImage() ? "🖼 " : "📎 ")).append(a.name);
                 String sz = a.prettySize();
                 if (sz.length() > 0) sb.append(" · ").append(sz);
                 if (!a.downloaded()) sb.append(" · ⬇ ").append(L.t("Загрузить"));

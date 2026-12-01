@@ -15,6 +15,10 @@ public class AttachmentInfo {
     public int state;
     public int width;
     public int height;
+    /** true — файл пришёл зашифрованным контейнером .bin и ещё не расшифрован. */
+    public boolean enc;
+    /** Путь к сырому письму (только для восстановления имён, в БД не хранится). */
+    public String rawPath;
 
     public boolean downloaded() {
         return state == 1 && path != null && path.length() > 0

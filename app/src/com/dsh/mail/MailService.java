@@ -548,6 +548,25 @@ public final class MailService {
             Log.w(TAG, "walk: " + e);
         }
 
+        String msgThread = knownPeer ? a.id + "|" + peerEmail.toLowerCase(Locale.ROOT)
+                : a.id + (outgoing ? "|?out" : "|?in");
+        String chatKey = db.chatKey(msgThread);
+        // Зашифрованные вложения приходят как file_<uuid>.bin; имя файла лежит
+        // внутри контейнера. Достаём его для показа уже сейчас (без проверки
+        // тега — только отображение; проверка будет при скачивании).
+        if (chatKey != null && rawPath != null) {
+            for (AttachmentInfo ai : atts) {
+                String ln = ai.name == null ? "" : ai.name.toLowerCase(Locale.ROOT);
+                if (!ln.endsWith(".bin")) continue;
+                String nm = peekEncName(rawPath, ai.part, chatKey);
+                if (nm != null && nm.length() > 0) {
+                    ai.name = nm;
+                    ai.mime = E2EAttach.mimeOf(nm);
+                }
+                ai.enc = true;
+            }
+        }
+
         String body = plain.toString().trim();
         if (body.length() == 0) body = htmlToText(html.toString());
         boolean anyHeader = hdr(src, "From").length() > 0 || hdr(src, "To").length() > 0
@@ -569,8 +588,6 @@ public final class MailService {
             }
         }
 
-        String msgThread = knownPeer ? a.id + "|" + peerEmail.toLowerCase(Locale.ROOT)
-                : a.id + (outgoing ? "|?out" : "|?in");
         // Зашифрованное письмо: расшифровываем общим ключом чата. Если ключа ещё
         // нет (не обменялись), сырой блок сохраняем — после обмена ключом
         // письмо расшифруется само (Db.retryDecrypt).
@@ -578,10 +595,18 @@ public final class MailService {
         String encRaw = null;
         if (E2E.looksEncrypted(body)) {
             enc = true;
-            String key = db.chatKey(msgThread);
-            String decoded = key == null ? null : E2E.decryptBlock(key, body);
-            if (decoded != null && decoded.length() > 0) {
+            String decoded = chatKey == null ? null : E2E.decryptBlock(chatKey, body);
+            if (decoded != null) {
+                // Бывает пустое тело: письмо состояло только из вложения.
                 body = decoded;
+                if (body.length() == 0) {
+                    if (!atts.isEmpty()) {
+                        body = "\uD83D\uDCE4 " + atts.get(0).name;
+                        if (atts.size() > 1) body += " +" + (atts.size() - 1);
+                    } else {
+                        body = L.t("(пустое сообщение)");
+                    }
+                }
             } else {
                 encRaw = body;
                 body = "\uD83D\uDD12 " + L.t("Зашифрованное сообщение");
@@ -691,6 +716,47 @@ public final class MailService {
         mm.id = id;
         AttachStore.autoFetch(ctx, db, mm, id);
         return true;
+    }
+
+    /** Загружает сохранённое письмо целиком из files/raw. */
+    public static MimeMessage loadRaw(String rawPath) throws Exception {
+        Session s = Session.getInstance(new Properties());
+        FileInputStream fis = new FileInputStream(rawPath);
+        try {
+            return new MimeMessage(s, fis);
+        } finally {
+            fis.close();
+        }
+    }
+
+    /**
+     * Имя файла из первых байт шифрованного контейнера — без проверки тега
+     * (значение показывается в чате; проверка будет при скачивании).
+     */
+    public static String peekEncName(String rawPath, int part, String key) {
+        if (rawPath == null || key == null) return null;
+        try {
+            MimeMessage m = loadRaw(rawPath);
+            Part p = findPart(m, new int[]{0}, part);
+            if (p == null) return null;
+            byte[] head = new byte[16384];
+            int len = 0;
+            InputStream in = p.getInputStream();
+            try {
+                int n;
+                while (len < head.length && (n = in.read(head, len, head.length - len)) > 0) {
+                    len += n;
+                }
+            } finally {
+                try {
+                    in.close();
+                } catch (Exception ignored) {
+                }
+            }
+            return E2EAttach.peekName(head, key);
+        } catch (Throwable t) {
+            return null;
+        }
     }
 
     // ---------------- разбор MIME ----------------
@@ -973,8 +1039,8 @@ public final class MailService {
         }
 
         // Сквозное шифрование: если с получателем согласован ключ и шифрование
-        // включено, в письмо уходит только шифротекст. Тема и вложения пока
-        // остаются открытыми — об этом сказано в README.
+        // включено, в письмо уходят только шифротексты — тело и все вложения
+        // (вложения как .bin-контейнеры). Тема остаётся открытой.
         String peerForKey = to == null ? "" : to.trim();
         int ltKey = peerForKey.lastIndexOf('<');
         int gtKey = peerForKey.lastIndexOf('>');
@@ -983,44 +1049,75 @@ public final class MailService {
         String cryptKey = db.chatKey(threadForKey);
         boolean enc = false;
         String wire = full;
-        if (cryptKey != null && db.encEnabled(threadForKey) && full.length() > 0) {
-            String block = E2E.encryptBlock(cryptKey, full);
-            if (block != null) {
-                wire = block;
-                enc = true;
+        List<File> wireFiles = new ArrayList<File>(files);
+        List<File> tmpContainers = new ArrayList<File>();
+        if (cryptKey != null && db.encEnabled(threadForKey)) {
+            long totalRaw = 0;
+            for (File f : files) {
+                if (f != null && f.exists()) totalRaw += f.length();
             }
+            long limRaw = E2EAttach.maxRawFor(a.smtpHost);
+            if (totalRaw > limRaw) {
+                throw new Exception(L.t("Вложения больше ") + E2EAttach.mb(limRaw)
+                        + L.t(" МБ — сервер не пропустит письмо после шифрования и base64"));
+            }
+            if (!files.isEmpty()) {
+                File dir = new File(ctx.getCacheDir(), "enc");
+                if (!dir.exists()) dir.mkdirs();
+                wireFiles = new ArrayList<File>();
+                for (File f : files) {
+                    if (f == null || !f.exists()) continue;
+                    File box = new File(dir, E2EAttach.containerName());
+                    E2EAttach.seal(f, box, cryptKey, f.getName());
+                    wireFiles.add(box);
+                    tmpContainers.add(box);
+                }
+            }
+            String block = E2E.encryptBlock(cryptKey, full);
+            if (block == null) throw new Exception(L.t("Не удалось зашифровать письмо"));
+            wire = block;
+            enc = true;
         }
 
+        String msgid = "<" + System.currentTimeMillis() + "." + Math.abs(a.id)
+                + "@" + domain(a.email) + ">";
+        try {
         Session s = Session.getInstance(props(a));
         MimeMessage m = new MimeMessage(s);
         m.setFrom(new InternetAddress(a.email));
         m.setRecipients(Message.RecipientType.TO, InternetAddress.parse(to, false));
         m.setSubject(subject == null ? "" : subject, "UTF-8");
         m.setSentDate(new Date());
-        String msgid = "<" + System.currentTimeMillis() + "." + Math.abs(a.id)
-                + "@" + domain(a.email) + ">";
         m.setHeader("Message-ID", msgid);
 
-        if (!files.isEmpty()) {
+        if (!wireFiles.isEmpty()) {
             MimeBodyPart textPart = new MimeBodyPart();
             textPart.setText(wire, "UTF-8");
             Multipart mp = new MimeMultipart("mixed");
             mp.addBodyPart(textPart);
-            for (File f : files) {
+            for (File f : wireFiles) {
                 if (f == null || !f.exists()) continue;
                 MimeBodyPart filePart = new MimeBodyPart();
                 filePart.attachFile(f);
                 filePart.setFileName(f.getName());
-                // Голосовые (.m4a и пр.) JavaMail по умолчанию отдаёт как
-                // application/octet-stream — ставим точный audio/* тип, чтобы
-                // другие клиенты показывали плеер, а не «файл».
-                String gn = f.getName().toLowerCase(java.util.Locale.ROOT);
-                int gd = gn.lastIndexOf('.');
-                if (gd > 0) {
-                    String gmt = android.webkit.MimeTypeMap.getSingleton()
-                            .getMimeTypeFromExtension(gn.substring(gd + 1));
-                    if (gmt != null && gmt.startsWith("audio/")) {
-                        filePart.setHeader("Content-Type", gmt);
+                if (enc) {
+                    // Контейнер: нейтральный тип и бессмысленное имя, чтобы
+                    // сервер не видел ни настоящего типа, ни имени файла.
+                    filePart.setHeader("Content-Type", E2EAttach.MIME + "; name=\"" + f.getName() + "\"");
+                    filePart.setDisposition(Part.ATTACHMENT);
+                    filePart.setHeader("Content-Transfer-Encoding", "base64");
+                } else {
+                    // Голосовые (.m4a и пр.) JavaMail по умолчанию отдаёт как
+                    // application/octet-stream — ставим точный audio/* тип, чтобы
+                    // другие клиенты показывали плеер, а не «файл».
+                    String gn = f.getName().toLowerCase(java.util.Locale.ROOT);
+                    int gd = gn.lastIndexOf('.');
+                    if (gd > 0) {
+                        String gmt = android.webkit.MimeTypeMap.getSingleton()
+                                .getMimeTypeFromExtension(gn.substring(gd + 1));
+                        if (gmt != null && gmt.startsWith("audio/")) {
+                            filePart.setHeader("Content-Type", gmt);
+                        }
                     }
                 }
                 mp.addBodyPart(filePart);
@@ -1039,6 +1136,14 @@ public final class MailService {
             try {
                 t.close();
             } catch (Exception ignored) {
+            }
+        }
+        } finally {
+            for (File tf : tmpContainers) {
+                try {
+                    tf.delete();
+                } catch (Exception ignored) {
+                }
             }
         }
 

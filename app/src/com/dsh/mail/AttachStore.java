@@ -131,6 +131,29 @@ public class AttachStore {
             MailService.refetchRaw(c, db, msg);
         }
         File src = MailService.extractPart(c, msg, a);
+        // Шифрованное вложение: байты — контейнер file_<uuid>.bin. Расшифровываем
+        // и возвращаем настоящее имя/тип. Тег GCM проверяется на doFinal():
+        // не сошлось — файл чужой или битый, отдаём как обычный .bin.
+        String chatKey = db.chatKey(msg.threadKey);
+        boolean container = chatKey != null && (a.enc
+                || (a.name != null && a.name.toLowerCase(Locale.ROOT).endsWith(E2EAttach.EXT)));
+        if (container) {
+            E2EAttach.Result r = E2EAttach.open(src, c.getCacheDir(), chatKey);
+            if (r != null) {
+                try {
+                    src.delete();
+                } catch (Exception ignored) {
+                }
+                src = r.file;
+                a.name = r.name;
+                a.mime = E2EAttach.mimeOf(r.name);
+                a.enc = false;
+                a.size = src.length();
+                if (a.id > 0) db.renameAttachment(a.id, a.name, a.mime, a.size, false);
+            } else {
+                a.enc = false;
+            }
+        }
         File out;
         int lv = level(c);
         if (a.isImage() && (lv == K160 || lv == K640)) {
@@ -158,6 +181,26 @@ public class AttachStore {
         }
         db.updateAttachment(a);
         return a;
+    }
+
+    /**
+     * Возвращает имена шифрованным вложениям переписки после обмена ключом:
+     * до этого они видны как file_<uuid>.bin.
+     */
+    public static void repairNames(Context c, Db db, String threadKey, String key) {
+        if (key == null || threadKey == null) return;
+        try {
+            for (AttachmentInfo a : db.encryptedAttachments(threadKey)) {
+                if (a.rawPath == null) continue;
+                String nm = MailService.peekEncName(a.rawPath, a.part, key);
+                if (nm != null && nm.length() > 0
+                        && !nm.toLowerCase(Locale.ROOT).endsWith(E2EAttach.EXT)) {
+                    db.renameAttachment(a.id, nm, E2EAttach.mimeOf(nm), a.size, true);
+                }
+            }
+        } catch (Throwable e) {
+            Log.w("AttachStore", "repairNames: " + e);
+        }
     }
 
     /** Сохраняет файл, который уже есть на телефоне (например, только что отправленный). */
