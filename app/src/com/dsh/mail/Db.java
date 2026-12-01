@@ -15,7 +15,7 @@ import java.util.Map;
 public class Db extends SQLiteOpenHelper {
 
     private static final String NAME = "mail.db";
-    private static final int VERSION = 12;
+    private static final int VERSION = 13;
 
     private final Context appCtx;
 
@@ -188,6 +188,44 @@ public class Db extends SQLiteOpenHelper {
             } catch (Exception ignored) {
             }
         }
+        if (oldV < 13) {
+            // Раньше «исходящим» считалось любое письмо с нашим адресом в From.
+            // Письма, отправленные самому себе с другого клиента, приходили во
+            // «Входящие», но выглядели как отправленные: без счётчика и без
+            // разделителя непрочитанных. Возвращаем их во входящие и непрочитанные.
+            List<String> keys = new ArrayList<String>();
+            List<Long> mins = new ArrayList<Long>();
+            try {
+                Cursor c = d.rawQuery("SELECT thread_key, MIN(id) FROM messages"
+                        + " WHERE outgoing=1 AND uid>0 AND upper(trim(folder))='INBOX'"
+                        + " GROUP BY thread_key", null);
+                while (c.moveToNext()) {
+                    keys.add(c.getString(0));
+                    mins.add(Long.valueOf(c.getLong(1)));
+                }
+                c.close();
+            } catch (Exception ignored) {
+            }
+            try {
+                d.execSQL("UPDATE messages SET outgoing=0"
+                        + " WHERE outgoing=1 AND uid>0 AND upper(trim(folder))='INBOX'");
+            } catch (Exception ignored) {
+            }
+            for (int i = 0; i < keys.size(); i++) {
+                String key = keys.get(i);
+                long before = Math.max(0, mins.get(i).longValue() - 1);
+                try {
+                    ContentValues v = new ContentValues();
+                    v.put("thread_key", key);
+                    v.put("ts", 0);
+                    v.put("last_id", before);
+                    d.insertWithOnConflict("reads", null, v, SQLiteDatabase.CONFLICT_IGNORE);
+                    d.execSQL("UPDATE reads SET last_id=? WHERE thread_key=? AND last_id>?",
+                            new Object[]{Long.valueOf(before), key, Long.valueOf(before)});
+                } catch (Exception ignored) {
+                }
+            }
+        }
         if (oldV < 7) {
             // Счётчик «новых» теперь по id последнего просмотренного письма:
             // так он не зависит от чужого \Seen и от расхождения часов сервера.
@@ -259,6 +297,18 @@ public class Db extends SQLiteOpenHelper {
             return a.id;
         }
         return getWritableDatabase().insert("accounts", null, v);
+    }
+
+    /** Время последней успешной синхронизации аккаунта (0 — ещё не было). */
+    public long lastSync(long id) {
+        Cursor c = getReadableDatabase().rawQuery(
+                "SELECT last_sync FROM accounts WHERE id=?", new String[]{String.valueOf(id)});
+        try {
+            if (c.moveToFirst() && !c.isNull(0)) return c.getLong(0);
+        } finally {
+            c.close();
+        }
+        return 0;
     }
 
     public void deleteAccount(long id) {

@@ -65,7 +65,7 @@ public class App extends Application {
     }
 
     public static String version() {
-        return "47/3.17";
+        return "48/3.18";
     }
 
     /** Отчёт о прошлом падении, если он ещё не показан. */

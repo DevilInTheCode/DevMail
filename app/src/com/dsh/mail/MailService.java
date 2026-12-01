@@ -46,6 +46,10 @@ public final class MailService {
 
     private static final String TAG = "Mail";
     private static final int MAX_FETCH = 25;
+    /** Тип папки: от него зависит, считать письмо входящим или отправленным. */
+    private static final int FOLDER_INBOX = 0;
+    private static final int FOLDER_OTHER = 1;
+    private static final int FOLDER_SENT = 2;
     /** Префы синхронизации: с какого момента аккаунт «живёт» (как в Delta Chat). */
     private static final String SYNC_PREFS = "sync";
 
@@ -214,7 +218,7 @@ public final class MailService {
             } else {
                 r.inbox = opened.getFullName();
                 try {
-                    syncFolder(ctx, db, a, opened, r, quiet, since);
+                    syncFolder(ctx, db, a, opened, r, quiet, since, FOLDER_INBOX);
                 } catch (Exception e) {
                     r.error = L.t("входящие (") + r.inbox + "): " + describe(e);
                 } finally {
@@ -233,7 +237,9 @@ public final class MailService {
                 if (sf != null) {
                     r.sent = sf.getFullName();
                     try {
-                        if (!sf.getFullName().equalsIgnoreCase(r.inbox)) syncFolder(ctx, db, a, sf, r, quiet, since);
+                        if (!sf.getFullName().equalsIgnoreCase(r.inbox)) {
+                            syncFolder(ctx, db, a, sf, r, quiet, since, FOLDER_SENT);
+                        }
                     } catch (Exception e) {
                         Log.w(TAG, "sent folder: " + e);
                     } finally {
@@ -247,7 +253,9 @@ public final class MailService {
             } catch (Exception ignored) {
             }
         }
-        if (a.lastSync == 0) db.baselineUnseen();
+        // «Первый синк» проверяем по базе: объект Account в LiveSync живёт
+        // с момента запуска приложения и его lastSync устаревает.
+        if (db.lastSync(a.id) == 0) db.baselineUnseen();
         db.touchSync(a.id, System.currentTimeMillis());
         db.trimDebug(100);
         return r;
@@ -305,7 +313,8 @@ public final class MailService {
         }
     }
 
-    private static void syncFolder(Context ctx, Db db, Account a, Folder f, SyncResult r, boolean quiet, long since) throws Exception {
+    private static void syncFolder(Context ctx, Db db, Account a, Folder f, SyncResult r, boolean quiet, long since,
+                                  int folderKind) throws Exception {
         String folderName = f.getFullName();
         int total = f.getMessageCount();
         if (folderName.equalsIgnoreCase(r.inbox)) r.inboxTotal = total;
@@ -338,7 +347,7 @@ public final class MailService {
             boolean repair = knownId > 0;
             if (repair && r.repaired >= 30) continue;
             try {
-                if (storeMessage(ctx, db, a, m, folderName, uid, quiet, knownId)) {
+                if (storeMessage(ctx, db, a, m, folderName, uid, quiet, knownId, folderKind)) {
                     if (repair) r.repaired++;
                     else r.added++;
                 }
@@ -391,7 +400,7 @@ public final class MailService {
     }
 
     private static boolean storeMessage(Context ctx, Db db, Account a, Message m, String folder, long uid,
-                                       boolean quiet, long existingId) throws Exception {
+                                       boolean quiet, long existingId, int folderKind) throws Exception {
         String msgid = null;
         try {
             String[] h = m.getHeader("Message-ID");
@@ -481,7 +490,12 @@ public final class MailService {
         String peerName = fromIA == null || fromIA.getPersonal() == null ? "" : fromIA.getPersonal();
         String peerEmail = fromIA == null || fromIA.getAddress() == null ? "" : fromIA.getAddress().trim();
 
-        boolean outgoing = peerEmail.equalsIgnoreCase(a.email) || mentions(fromArr, a.email);
+        // Папка надёжнее адреса отправителя: письмо, отправленное самому себе
+        // с другого клиента, приходит во «Входящие» и должно быть непрочитанным
+        // входящим, а не нашим «отправленным».
+        boolean fromSelf = peerEmail.equalsIgnoreCase(a.email) || mentions(fromArr, a.email);
+        boolean outgoing = folderKind == FOLDER_SENT
+                || (folderKind == FOLDER_OTHER && fromSelf);
         if (outgoing) {
             InternetAddress peer = null;
             try {

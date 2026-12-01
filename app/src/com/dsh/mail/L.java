@@ -33,6 +33,7 @@ public final class L {
     static {
         DICT.put("Новые сообщения", "New messages");
         DICT.put("Непрочитанные", "Unread");
+        DICT.put("Непрочитанные сообщения", "Unread messages");
         DICT.put("Аватарки из Gravatar", "Avatars from Gravatar");
         DICT.put("включены", "on");
         DICT.put("выключены", "off");
