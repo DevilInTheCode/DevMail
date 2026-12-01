@@ -147,12 +147,16 @@ public class MainActivity extends Activity {
         chatAdapter = new ChatAdapter(this);
         listChats.setAdapter(chatAdapter);
         swipe = new ListSwipe(listChats, false, true,
-                row -> row instanceof android.view.ViewGroup
-                        && ((android.view.ViewGroup) row).getChildCount() > 1
-                        ? ((android.view.ViewGroup) row).getChildAt(1) : row,
+                row -> {
+                    if ("header".equals(row.getTag())) return null;
+                    return row instanceof android.view.ViewGroup
+                            && ((android.view.ViewGroup) row).getChildCount() > 1
+                            ? ((android.view.ViewGroup) row).getChildAt(1) : row;
+                },
                 (pos, dir) -> {
                     if (selMode || pos < 0 || pos >= chatAdapter.getCount()) return;
                     ChatItem it = chatAdapter.item(pos);
+                    if (it == null) return;
                     if (dir > 0) {
                         if (it.unread == 0) return;
                         db.markThreadSeen(it.threadKey);
@@ -178,11 +182,13 @@ public class MainActivity extends Activity {
         });
         swipe.attach();
         listChats.setOnItemClickListener((p, v, pos, id) -> {
+            if (chatAdapter.isHeader(pos)) return;
+            ChatItem it = chatAdapter.item(pos);
+            if (it == null) return;
             if (selMode) {
-                toggleSelection(chatAdapter.item(pos));
+                toggleSelection(it);
                 return;
             }
-            ChatItem it = chatAdapter.item(pos);
             Intent i = new Intent(MainActivity.this, ChatActivity.class);
             i.putExtra("thread", it.threadKey);
             i.putExtra("name", it.name);
@@ -197,11 +203,14 @@ public class MainActivity extends Activity {
 
         listChats.setOnItemLongClickListener((p, v, pos, id) -> {
             if (swipe != null && swipe.isActive()) return true;
+            if (chatAdapter.isHeader(pos)) return true;
+            ChatItem item = chatAdapter.item(pos);
+            if (item == null) return true;
             if (!selMode && query.length() > 0) {
-                showChatMenu(chatAdapter.item(pos));
+                showChatMenu(item);
                 return true;
             }
-            toggleSelection(chatAdapter.item(pos));
+            toggleSelection(item);
             return true;
         });
 
@@ -602,7 +611,7 @@ public class MainActivity extends Activity {
             List<String> emails = new ArrayList<String>();
             for (int i = 0; i < chatAdapter.getCount(); i++) {
                 ChatItem c = chatAdapter.item(i);
-                if (c.email != null) emails.add(c.email);
+                if (c != null && c.email != null) emails.add(c.email);
             }
             Gravatar.ensure(this, emails, () -> {
                 if (chatAdapter != null) chatAdapter.notifyDataSetChanged();
@@ -925,7 +934,7 @@ public class MainActivity extends Activity {
     private ChatItem findByKey(String key) {
         for (int i = 0; i < chatAdapter.getCount(); i++) {
             ChatItem it = chatAdapter.item(i);
-            if (it.threadKey.equals(key)) return it;
+            if (it != null && it.threadKey.equals(key)) return it;
         }
         return null;
     }
@@ -1185,7 +1194,9 @@ public class MainActivity extends Activity {
         Map<Long, Integer> accColors = new HashMap<Long, Integer>();
         for (int i = 0; i < accs.size(); i++) accColors.put(accs.get(i).id, Ui.palette(i));
         chatAdapter.setAccountColors(accColors);
-        chatAdapter.setItems(chats, accs.size() > 1 && selAccount == -1, drafts());
+        boolean groupedChats = accs.size() > 1 && selAccount == -1 && query.length() == 0;
+        chatAdapter.setItems(chats, groupedChats, accs,
+                accs.size() > 1 && selAccount == -1 && !groupedChats, drafts());
         List<String> peerEmails = new ArrayList<String>();
         for (ChatItem c : chats) {
             if (c.email != null && !"debug".equals(c.threadKey)) peerEmails.add(c.email);

@@ -70,6 +70,8 @@ public class ChatActivity extends Activity {
 
     private MsgAdapter adapter;
     private ListView list;
+    /** Подсказка в пустом диалоге (после очистки или до первого письма). */
+    private TextView chatEmpty;
     private EditText input;
     private ImageView btnAttach;
     private final List<File> pendingAttach = new ArrayList<File>();
@@ -184,6 +186,8 @@ public class ChatActivity extends Activity {
 
         list = (ListView) findViewById(R.id.listMessages);
         list.setCacheColorHint(0);
+        chatEmpty = (TextView) findViewById(R.id.chatEmpty);
+        if (chatEmpty != null) chatEmpty.setText(L.t("Здесь пусто, сообщений пока нет."));
         adapter = new MsgAdapter(this);
         adapter.setOnAttach((mm, aa) -> onAttachmentTap(mm, aa));
         adapter.setOnFile((mm, aa) -> showFileActions(mm, aa));
@@ -352,6 +356,26 @@ public class ChatActivity extends Activity {
                 .show();
     }
 
+    /** Убираем письма из чата, но сам диалог оставляем в списке пустым. */
+    private void confirmClearChat() {
+        new AlertDialog.Builder(this)
+                .setTitle(L.t("Очистить диалог?"))
+                .setMessage(L.t("Сообщения этого диалога будут удалены на этом телефоне. Чат останется в списке, новые письма появятся здесь же."))
+                .setNegativeButton(L.t("Отмена"), null)
+                .setPositiveButton(L.t("Очистить"), (d, w) -> {
+                    drafts().edit().remove(threadKey).apply();
+                    input.setText("");
+                    pendingAttach.clear();
+                    db.clearChat(threadKey);
+                    newMark = 0;
+                    readMark = 0;
+                    Toast.makeText(this, L.t("Диалог очищен"), Toast.LENGTH_SHORT).show();
+                    adapter.setSearchNeedle(null);
+                    load();
+                })
+                .show();
+    }
+
     private void showChatMenu() {
         final boolean pinned = db.isPinned(threadKey);
         final boolean muted = db.isMuted(threadKey);
@@ -363,6 +387,7 @@ public class ChatActivity extends Activity {
                 L.t("Фон чата из галереи"),
                 L.t("Убрать фон"),
                 blocked ? L.t("Разблокировать") : L.t("Заблокировать"),
+                L.t("Очистить диалог"),
                 L.t("Экспорт переписки"),
                 L.t("Шифрование") + (encOn() ? " 🔒" : "")};
         new AlertDialog.Builder(this)
@@ -392,6 +417,8 @@ public class ChatActivity extends Activity {
                             confirmBlock();
                         }
                     } else if (w == 6) {
+                        confirmClearChat();
+                    } else if (w == 7) {
                         exportChat();
                     } else {
                         showEncMenu();
@@ -998,6 +1025,7 @@ public class ChatActivity extends Activity {
 
     private void renderThread() {
         List<MailMessage> msgs = db.thread(threadKey);
+        if (chatEmpty != null) chatEmpty.setVisibility(msgs.isEmpty() ? View.VISIBLE : View.GONE);
         Map<Long, List<AttachmentInfo>> map = new HashMap<Long, List<AttachmentInfo>>();
         for (MailMessage m : msgs) {
             if (m.hasAttach) map.put(m.id, db.attachments(m.id));
@@ -1328,6 +1356,7 @@ public class ChatActivity extends Activity {
             if (m.hasAttach) map.put(m.id, db.attachments(m.id));
         }
         adapter.setSearchNeedle(needle);
+        if (chatEmpty != null) chatEmpty.setVisibility(View.GONE);
         // В результатах поиска разделитель «Непрочитанные» не нужен.
         adapter.setMessages(hits, map, -1);
         chatSearchCount.setText(hits.isEmpty() ? "0/0" : (searchIdx + 1) + "/" + hits.size());

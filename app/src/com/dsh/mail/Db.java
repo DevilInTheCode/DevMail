@@ -15,7 +15,7 @@ import java.util.Map;
 public class Db extends SQLiteOpenHelper {
 
     private static final String NAME = "mail.db";
-    private static final int VERSION = 16;
+    private static final int VERSION = 17;
 
     private final Context appCtx;
 
@@ -41,6 +41,8 @@ public class Db extends SQLiteOpenHelper {
         d.execSQL("CREATE UNIQUE INDEX idx_msgid ON messages(account_id, msgid)");
         d.execSQL("CREATE TABLE reads (thread_key TEXT PRIMARY KEY, ts INTEGER, last_id INTEGER DEFAULT 0)");
         d.execSQL("CREATE TABLE deleted_chats (thread_key TEXT PRIMARY KEY, ts INTEGER)");
+        d.execSQL("CREATE TABLE cleared_chats (thread_key TEXT PRIMARY KEY, peer_email TEXT,"
+                + " peer_name TEXT, account_id INTEGER, ts INTEGER)");
         d.execSQL("CREATE TABLE chat_names (thread_key TEXT PRIMARY KEY, name TEXT, bg TEXT)");
         d.execSQL("CREATE TABLE chat_flags (thread_key TEXT PRIMARY KEY, pinned INTEGER DEFAULT 0, muted INTEGER DEFAULT 0,"
                 + " blocked INTEGER DEFAULT 0, accepted INTEGER DEFAULT 0)");
@@ -54,6 +56,14 @@ public class Db extends SQLiteOpenHelper {
 
     @Override
     public void onUpgrade(SQLiteDatabase d, int oldV, int newV) {
+        if (oldV < 17) {
+            // Очищенные диалоги: чат остаётся в списке с пустым состоянием.
+            try {
+                d.execSQL("CREATE TABLE IF NOT EXISTS cleared_chats (thread_key TEXT PRIMARY KEY,"
+                        + " peer_email TEXT, peer_name TEXT, account_id INTEGER, ts INTEGER)");
+            } catch (Exception ignored) {
+            }
+        }
         if (oldV < 16) {
             // Случайные метки-разделители шифрованного блока на каждый диалог.
             try {
@@ -655,6 +665,14 @@ public class Db extends SQLiteOpenHelper {
         } finally {
             c.close();
         }
+        Long accFilter = null;
+        if (cond != null && args != null && args.length == 1) {
+            try {
+                accFilter = Long.valueOf(args[0]);
+            } catch (Exception ignored) {
+            }
+        }
+        out.addAll(clearedRows(accFilter));
         Map<String, String> aliases = chatNames();
         Map<String, int[]> flags = chatFlags();
         for (ChatItem it : out) {
@@ -1258,10 +1276,95 @@ public class Db extends SQLiteOpenHelper {
         }
         d.delete("messages", "thread_key=?", new String[]{key});
         d.delete("reads", "thread_key=?", new String[]{key});
+        d.delete("cleared_chats", "thread_key=?", new String[]{key});
         ContentValues v = new ContentValues();
         v.put("thread_key", key);
         v.put("ts", System.currentTimeMillis());
         d.insertWithOnConflict("deleted_chats", null, v, SQLiteDatabase.CONFLICT_REPLACE);
+    }
+
+    /**
+     * Очистка диалога: письма, вложения и файлы удаляются, но сам чат остаётся
+     * в списке с пометкой «Здесь пусто, сообщений пока нет». Старые письма с
+     * сервера не возвращаются: в deleted_chats лежит отметка времени, новые
+     * письма после очистки приходят как обычно.
+     */
+    public void clearChat(String key) {
+        String email = null;
+        String name = null;
+        long accountId = 0;
+        Cursor c = getReadableDatabase().rawQuery(
+                "SELECT peer_email, peer_name, account_id FROM messages WHERE thread_key=?"
+                        + " ORDER BY id DESC LIMIT 1", new String[]{key});
+        try {
+            if (c.moveToFirst()) {
+                email = c.isNull(0) ? null : c.getString(0);
+                name = c.isNull(1) ? null : c.getString(1);
+                accountId = c.getLong(2);
+            }
+        } catch (Exception ignored) {
+        } finally {
+            c.close();
+        }
+        if (email == null || email.trim().length() == 0) {
+            int bar = key.indexOf('|');
+            if (bar > 0) {
+                try {
+                    accountId = Long.parseLong(key.substring(0, bar));
+                } catch (Exception ignored) {
+                }
+                email = key.substring(bar + 1);
+            }
+        }
+        deleteChat(key);
+        try {
+            ContentValues v = new ContentValues();
+            v.put("thread_key", key);
+            v.put("peer_email", email);
+            v.put("peer_name", name);
+            v.put("account_id", accountId);
+            v.put("ts", System.currentTimeMillis());
+            getWritableDatabase().insertWithOnConflict("cleared_chats", null, v,
+                    SQLiteDatabase.CONFLICT_REPLACE);
+        } catch (Exception ignored) {
+        }
+    }
+
+    private List<ChatItem> clearedRows(Long accountFilter) {
+        List<ChatItem> out = new ArrayList<ChatItem>();
+        Cursor c;
+        try {
+            c = getReadableDatabase().rawQuery(
+                    "SELECT c.thread_key, c.peer_name, c.peer_email, c.ts, c.account_id,"
+                            + " (SELECT email FROM accounts a WHERE a.id=c.account_id),"
+                            + " (CASE WHEN EXISTS(SELECT 1 FROM crypto k WHERE k.thread_key=c.thread_key"
+                            + " AND k.enabled=1 AND k.key IS NOT NULL AND k.key<>'') THEN 1 ELSE 0 END)"
+                            + " FROM cleared_chats c"
+                            + " WHERE NOT EXISTS (SELECT 1 FROM messages m WHERE m.thread_key=c.thread_key)",
+                    null);
+        } catch (Exception e) {
+            return out;
+        }
+        try {
+            while (c.moveToNext()) {
+                long accountId = c.getLong(4);
+                if (accountFilter != null && accountId != accountFilter.longValue()) continue;
+                ChatItem it = new ChatItem();
+                it.threadKey = c.getString(0);
+                it.name = c.getString(1);
+                it.email = c.getString(2);
+                it.date = c.getLong(3);
+                it.accountId = accountId;
+                it.accountEmail = c.getString(5);
+                it.snippet = L.t("Здесь пусто, сообщений пока нет.");
+                it.enc = c.getInt(6) == 1;
+                if (it.name == null || it.name.trim().length() == 0) it.name = it.email;
+                out.add(it);
+            }
+        } finally {
+            c.close();
+        }
+        return out;
     }
 
     /** Письмо пришло после локального удаления чата? Тогда его не сохраняем. */

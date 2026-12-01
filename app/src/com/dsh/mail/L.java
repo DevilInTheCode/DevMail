@@ -49,6 +49,13 @@ public final class L {
         DICT.put("Уведомления выключены", "Notifications muted");
         DICT.put("Уведомления включены", "Notifications unmuted");
         DICT.put("Экспорт переписки", "Export conversation");
+        DICT.put("Очистить диалог", "Clear chat");
+        DICT.put("Очистить диалог?", "Clear chat?");
+        DICT.put("Сообщения этого диалога будут удалены на этом телефоне. Чат останется в списке, новые письма появятся здесь же.",
+                "Messages in this chat will be deleted on this phone. The chat stays in the list and new mail will appear here.");
+        DICT.put("Диалог очищен", "Chat cleared");
+        DICT.put("Здесь пусто, сообщений пока нет.", "Nothing here, no messages yet.");
+        DICT.put("Другие ящики", "Other accounts");
         DICT.put("Ответить", "Reply");
         DICT.put("Прочитано", "Mark read");
         DICT.put("Ответ из шторки", "Reply from notification");

@@ -215,6 +215,20 @@
             android:paddingBottom="6dp"
             android:stackFromBottom="true" />
 
+        <TextView
+            android:id="@+id/chatEmpty"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center"
+            android:layout_marginLeft="32dp"
+            android:layout_marginRight="32dp"
+            android:gravity="center"
+            android:textSize="14sp"
+            android:textColor="?attr/c_text2"
+            android:clickable="false"
+            android:focusable="false"
+            android:visibility="gone" />
+
         <LinearLayout
             android:id="@+id/unreadBar"
             android:layout_width="match_parent"

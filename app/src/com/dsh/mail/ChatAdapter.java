@@ -26,6 +26,9 @@ public class ChatAdapter extends BaseAdapter {
 
     private final Context ctx;
     private final List<ChatItem> items = new ArrayList<ChatItem>();
+    /** Строки списка: либо чат (ChatItem), либо заголовок-спойлер аккаунта (Group). */
+    private final List<Object> rows = new ArrayList<Object>();
+    private List<Account> accounts = new ArrayList<Account>();
     private Map<Long, Integer> accColors = new HashMap<Long, Integer>();
 
     /** Цвета аккаунтов: один и тот же в шапке и в метках чатов. */
@@ -42,18 +45,115 @@ public class ChatAdapter extends BaseAdapter {
     }
 
     private final Set<String> selected = new HashSet<String>();
-    private boolean showAccount;
+    /** Свёрнутые спойлеры аккаунтов (по id). */
+    private final Set<Long> collapsed = new HashSet<Long>();
+    private static final String PREF = "ui";
+    private static final String PREF_COLLAPSED = "spoiler_collapsed";
+    private boolean grouped;
+    private boolean showAccountTags;
+
+    private static class Group {
+        long accountId;
+        String title;
+        int chats;
+        int unread;
+
+        Group(long id, String t, int chats, int unread) {
+            accountId = id;
+            title = t;
+            this.chats = chats;
+            this.unread = unread;
+        }
+    }
 
     public ChatAdapter(Context c) {
         ctx = c;
+        loadCollapsed();
     }
 
-    public void setItems(List<ChatItem> list, boolean multiAccount, Map<String, String> draftMap) {
+    public void setItems(List<ChatItem> list, boolean groupedMode, List<Account> accountList,
+                         boolean accountTags, Map<String, String> draftMap) {
         items.clear();
         items.addAll(list);
-        showAccount = multiAccount;
+        grouped = groupedMode;
+        accounts = accountList == null ? new ArrayList<Account>() : accountList;
+        showAccountTags = accountTags;
         drafts = draftMap == null ? new HashMap<String, String>() : draftMap;
+        rebuild();
+    }
+
+    /** Свёрнутые аккаунты хранятся между перезапусками. */
+    private void loadCollapsed() {
+        collapsed.clear();
+        try {
+            String s = ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE)
+                    .getString(PREF_COLLAPSED, "");
+            if (s == null) return;
+            for (String p : s.split(",")) {
+                p = p.trim();
+                if (p.length() == 0) continue;
+                try {
+                    collapsed.add(Long.parseLong(p));
+                } catch (Exception ignored) {
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void saveCollapsed() {
+        StringBuilder sb = new StringBuilder();
+        for (Long id : collapsed) {
+            if (sb.length() > 0) sb.append(',');
+            sb.append(id.longValue());
+        }
+        ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit()
+                .putString(PREF_COLLAPSED, sb.toString()).apply();
+    }
+
+    private void rebuild() {
+        rows.clear();
+        if (!grouped) {
+            rows.addAll(items);
+            notifyDataSetChanged();
+            return;
+        }
+        // Журнал отладки показываем без спойлера.
+        for (ChatItem it : items) {
+            if (Db.DEBUG_THREAD.equals(it.threadKey)) rows.add(it);
+        }
+        Set<Long> seen = new HashSet<Long>();
+        for (Account a : accounts) {
+            List<ChatItem> mine = new ArrayList<ChatItem>();
+            for (ChatItem it : items) {
+                if (Db.DEBUG_THREAD.equals(it.threadKey)) continue;
+                if (it.accountId == a.id) mine.add(it);
+            }
+            if (mine.isEmpty()) continue;
+            seen.add(a.id);
+            int unread = 0;
+            for (ChatItem it : mine) unread += it.unread;
+            rows.add(new Group(a.id, a.title(), mine.size(), unread));
+            if (!collapsed.contains(a.id)) rows.addAll(mine);
+        }
+        List<ChatItem> rest = new ArrayList<ChatItem>();
+        for (ChatItem it : items) {
+            if (Db.DEBUG_THREAD.equals(it.threadKey) || seen.contains(it.accountId)) continue;
+            rest.add(it);
+        }
+        if (!rest.isEmpty()) {
+            int unread = 0;
+            for (ChatItem it : rest) unread += it.unread;
+            rows.add(new Group(-1L, L.t("Другие ящики"), rest.size(), unread));
+            if (!collapsed.contains(-1L)) rows.addAll(rest);
+        }
         notifyDataSetChanged();
+    }
+
+    private void toggleGroup(long accountId) {
+        if (!collapsed.remove(accountId)) collapsed.add(accountId);
+        saveCollapsed();
+        rebuild();
     }
 
     public void setSelected(Set<String> keys) {
@@ -62,18 +162,26 @@ public class ChatAdapter extends BaseAdapter {
         notifyDataSetChanged();
     }
 
+    /** Чат по позиции; для заголовка-спойлера — null. */
     public ChatItem item(int pos) {
-        return items.get(pos);
+        if (pos < 0 || pos >= rows.size()) return null;
+        Object o = rows.get(pos);
+        return o instanceof ChatItem ? (ChatItem) o : null;
+    }
+
+    /** Заголовок-спойлер аккаунта? */
+    public boolean isHeader(int pos) {
+        return pos >= 0 && pos < rows.size() && rows.get(pos) instanceof Group;
     }
 
     @Override
     public int getCount() {
-        return items.size();
+        return rows.size();
     }
 
     @Override
     public Object getItem(int position) {
-        return items.get(position);
+        return rows.get(position);
     }
 
     @Override
@@ -82,12 +190,27 @@ public class ChatAdapter extends BaseAdapter {
     }
 
     @Override
+    public int getViewTypeCount() {
+        return 2;
+    }
+
+    @Override
+    public int getItemViewType(int position) {
+        return rows.get(position) instanceof Group ? 0 : 1;
+    }
+
+    @Override
     public View getView(int position, View convert, ViewGroup parent) {
+        Object row = rows.get(position);
+        if (row instanceof Group) {
+            return groupView((Group) row, convert, parent);
+        }
         View v = convert;
         if (v == null) {
             v = LayoutInflater.from(ctx).inflate(R.layout.item_chat, parent, false);
         }
-        final ChatItem it = items.get(position);
+        v.setTag(null);
+        final ChatItem it = (ChatItem) row;
         ((TextView) v.findViewById(R.id.swipeReadLabel)).setText(L.t("Прочитано"));
         ((TextView) v.findViewById(R.id.swipeDeleteLabel)).setText(L.t("Удалить"));
 
@@ -171,7 +294,7 @@ public class ChatAdapter extends BaseAdapter {
         }
 
         TextView tag = (TextView) v.findViewById(R.id.accountTag);
-        if (showAccount && it.accountEmail != null) {
+        if (showAccountTags && !grouped && it.accountEmail != null) {
             tag.setVisibility(View.VISIBLE);
             tag.setText(it.accountEmail);
             Integer col = accColors.get(it.accountId);
@@ -179,6 +302,27 @@ public class ChatAdapter extends BaseAdapter {
         } else {
             tag.setVisibility(View.GONE);
         }
+        return v;
+    }
+
+    /** Заголовок спойлера: «>» свёрнут, «v» раскрыт + имя ящика и счётчик. */
+    private View groupView(final Group g, View convert, ViewGroup parent) {
+        View v = convert;
+        if (v == null) {
+            v = LayoutInflater.from(ctx).inflate(R.layout.item_group, parent, false);
+        }
+        v.setTag("header");
+        boolean closed = collapsed.contains(g.accountId);
+        TextView arrow = (TextView) v.findViewById(R.id.groupArrow);
+        arrow.setText(closed ? ">" : "v");
+        arrow.setTextColor(Ui.attr(ctx, R.attr.c_text2));
+        TextView nameView = (TextView) v.findViewById(R.id.groupName);
+        nameView.setText(g.title);
+        nameView.setTextColor(Ui.attr(ctx, R.attr.c_text2));
+        TextView count = (TextView) v.findViewById(R.id.groupCount);
+        count.setText(g.unread > 0 ? g.chats + " · " + g.unread : String.valueOf(g.chats));
+        count.setTextColor(Ui.attr(ctx, R.attr.c_text2));
+        v.setOnClickListener(x -> toggleGroup(g.accountId));
         return v;
     }
 }
