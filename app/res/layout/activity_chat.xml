@@ -326,6 +326,18 @@
     </LinearLayout>
 
     <LinearLayout
+        android:id="@+id/attachBox"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:background="?attr/c_bar"
+        android:paddingLeft="12dp"
+        android:paddingRight="12dp"
+        android:paddingTop="6dp"
+        android:paddingBottom="2dp"
+        android:visibility="gone" />
+
+    <LinearLayout
         android:id="@+id/composerRow"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"

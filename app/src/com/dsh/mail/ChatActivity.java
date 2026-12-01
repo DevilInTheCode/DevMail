@@ -64,7 +64,8 @@ public class ChatActivity extends Activity {
     private ListView list;
     private EditText input;
     private ImageView btnAttach;
-    private File pendingAttach;
+    private final List<File> pendingAttach = new ArrayList<File>();
+    private LinearLayout attachBox;
     private File cameraFile;
     private boolean debugChat;
     private long newMark;
@@ -72,6 +73,8 @@ public class ChatActivity extends Activity {
     private long readMark;
     /** Первая раскладка списка: не отмечаем прочитанное, пока пользователь не увидел подсветку. */
     private boolean skipMark;
+    /** Открыли чат сразу на разделителе непрочитанных: не гасим его до прокрутки/ухода. */
+    private boolean holdSeen;
     private TextView avatarView;
     private ImageView avatarImg;
     private AlertDialog contactDialog;
@@ -195,6 +198,11 @@ public class ChatActivity extends Activity {
                 updateScrollUi();
             }
         });
+        // Любое касание списка — уже осознанная прокрутка: разрешаем отметку прочтения.
+        list.setOnTouchListener((v, e) -> {
+            if (e.getActionMasked() == android.view.MotionEvent.ACTION_DOWN) holdSeen = false;
+            return false;
+        });
 
         chatSearchBar = findViewById(R.id.chatSearchBar);
         chatSearchInput = (EditText) findViewById(R.id.chatSearchInput);
@@ -228,6 +236,7 @@ public class ChatActivity extends Activity {
         });
 
         input = (EditText) findViewById(R.id.input);
+        attachBox = (LinearLayout) findViewById(R.id.attachBox);
         btnAttach = (ImageView) findViewById(R.id.btnAttach);
         btnAttach.setOnClickListener(v -> showAttachMenu());
         findViewById(R.id.btnSend).setOnClickListener(v -> send());
@@ -768,6 +777,7 @@ public class ChatActivity extends Activity {
                     skipMark = true;
                     int div = adapter.newDividerPos();
                     if (div >= 0) {
+                        holdSeen = true;
                         jumpTo(div, Ui.dp(ChatActivity.this, 10));
                         updateScrollUi();
                         skipMark = false;
@@ -838,7 +848,12 @@ public class ChatActivity extends Activity {
      * внизу всегда показывал 0.
      */
     private void markSeenAtBottom() {
+        markSeenAtBottom(false);
+    }
+
+    private void markSeenAtBottom(boolean force) {
         if (skipMark) return;
+        if (holdSeen && !force) return;
         if (adapter == null || adapter.getCount() == 0) return;
         if (list.getLastVisiblePosition() < adapter.getCount() - 1) return;
         long max = adapter.maxId();
@@ -1221,8 +1236,8 @@ public class ChatActivity extends Activity {
             File shot = cameraFile;
             cameraFile = null;
             if (res == RESULT_OK && shot != null && shot.length() > 0) {
-                pendingAttach = shot;
-                updateAttachLabel();
+                pendingAttach.add(shot);
+                renderAttachList();
             } else if (shot != null) {
                 shot.delete();
             }
@@ -1263,11 +1278,68 @@ public class ChatActivity extends Activity {
         }
     }
 
-    private void updateAttachLabel() {
-        setAttachTint(pendingAttach != null);
-        if (pendingAttach != null) {
-            Toast.makeText(this, L.t("Вложение: ") + pendingAttach.getName(), Toast.LENGTH_SHORT).show();
+    /** Список прикреплённых файлов над полем ввода: имя, размер и крестик удаления. */
+    private void renderAttachList() {
+        if (attachBox == null) return;
+        attachBox.removeAllViews();
+        setAttachTint(!pendingAttach.isEmpty());
+        if (pendingAttach.isEmpty()) {
+            attachBox.setVisibility(View.GONE);
+            return;
         }
+        attachBox.setVisibility(View.VISIBLE);
+        for (int i = 0; i < pendingAttach.size(); i++) {
+            final File f = pendingAttach.get(i);
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(0, Ui.dp(this, 3), 0, Ui.dp(this, 3));
+
+            TextView name = new TextView(this);
+            name.setText("\uD83D\uDCCE " + f.getName() + "  ·  " + attachSize(f.length()));
+            name.setTextSize(13);
+            name.setTextColor(Ui.attr(this, R.attr.c_text));
+            name.setSingleLine(true);
+            name.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
+            name.setLayoutParams(new LinearLayout.LayoutParams(0,
+                    LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+            ImageView del = new ImageView(this);
+            del.setImageResource(R.drawable.ic_close);
+            del.setColorFilter(Ui.attr(this, R.attr.c_danger));
+            del.setPadding(Ui.dp(this, 8), Ui.dp(this, 4), Ui.dp(this, 2), Ui.dp(this, 4));
+            del.setLayoutParams(new LinearLayout.LayoutParams(Ui.dp(this, 30), Ui.dp(this, 30)));
+            del.setOnClickListener(v -> {
+                pendingAttach.remove(f);
+                if (f.getAbsolutePath().startsWith(getCacheDir().getAbsolutePath())) {
+                    //noinspection ResultOfMethodCallIgnored
+                    f.delete();
+                }
+                renderAttachList();
+            });
+
+            row.addView(name);
+            row.addView(del);
+            attachBox.addView(row);
+        }
+    }
+
+    private String attachNames(List<File> files) {
+        if (files == null || files.isEmpty()) return L.t("вложение");
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < files.size(); i++) {
+            if (i > 0) sb.append(", ");
+            sb.append(files.get(i).getName());
+        }
+        return sb.toString();
+    }
+
+    private String attachSize(long bytes) {
+        if (bytes < 1024) return bytes + " Б";
+        double kb = bytes / 1024.0;
+        if (kb < 1024) return String.format(Locale.US, "%.0f КБ", kb);
+        double mb = kb / 1024.0;
+        return String.format(Locale.US, "%.1f МБ", mb).replace('.', ',');
     }
 
     /** Подсвечивает скрепку, когда вложение уже прикреплено. */
@@ -1296,6 +1368,11 @@ public class ChatActivity extends Activity {
             File dir = new File(getCacheDir(), "send");
             if (!dir.exists()) dir.mkdirs();
             File out = new File(dir, name);
+            int seq = 1;
+            while (out.exists()) {
+                out = new File(dir, seq + "_" + name);
+                seq++;
+            }
             InputStream in = getContentResolver().openInputStream(uri);
             FileOutputStream fos = new FileOutputStream(out);
             byte[] buf = new byte[8192];
@@ -1303,8 +1380,8 @@ public class ChatActivity extends Activity {
             while ((n = in.read(buf)) > 0) fos.write(buf, 0, n);
             in.close();
             fos.close();
-            pendingAttach = out;
-            updateAttachLabel();
+            pendingAttach.add(out);
+            renderAttachList();
         } catch (Exception e) {
             Toast.makeText(this, L.t("Не удалось прочитать файл"), Toast.LENGTH_SHORT).show();
         }
@@ -1317,7 +1394,7 @@ public class ChatActivity extends Activity {
     @Override
     protected void onPause() {
         LiveSync.setListener(null);
-        if (!debugChat && adapter != null && isAtBottom()) markSeenAtBottom();
+        if (!debugChat && adapter != null && isAtBottom()) markSeenAtBottom(true);
         super.onPause();
         saveScroll();
         if (debugChat) return;
@@ -1428,7 +1505,7 @@ public class ChatActivity extends Activity {
             return;
         }
         final String text = input.getText().toString().trim();
-        if (text.isEmpty() && pendingAttach == null) return;
+        if (text.isEmpty() && pendingAttach.isEmpty()) return;
         Account acc = db.account(accountId);
         if (acc == null) {
             List<Account> all = db.accounts();
@@ -1448,7 +1525,7 @@ public class ChatActivity extends Activity {
         final Account fAcc = acc;
         final String fSubject = subject;
         final String fText = text;
-        final File fAtt = pendingAttach;
+        final List<File> fAtts = new ArrayList<File>(pendingAttach);
         final String fTo = peerEmail;
         final String qAuthor;
         final String qText;
@@ -1462,7 +1539,9 @@ public class ChatActivity extends Activity {
         }
 
         input.setText("");
-        pendingAttach = null;
+        pendingAttach.clear();
+        renderAttachList();
+        holdSeen = false;
         setAttachTint(false);
         clearReply();
 
@@ -1476,14 +1555,14 @@ public class ChatActivity extends Activity {
         loc.peerEmail = fTo;
         loc.subject = fSubject;
         loc.date = System.currentTimeMillis();
-        String body = fText.length() == 0 ? "📎 " + (fAtt == null ? L.t("вложение") : fAtt.getName()) : fText;
+        String body = fText.length() == 0 ? "📎 " + attachNames(fAtts) : fText;
         loc.body = body;
         String snip = body.replace('\n', ' ').replace('\r', ' ').replaceAll("\\s+", " ").trim();
         if (snip.length() > 120) snip = snip.substring(0, 120) + "…";
         loc.snippet = snip;
         loc.seen = true;
         loc.outgoing = true;
-        loc.hasAttach = fAtt != null;
+        loc.hasAttach = !fAtts.isEmpty();
         loc.quoteAuthor = qAuthor;
         loc.quoteText = qText;
         loc.state = MailMessage.ST_SENDING;
@@ -1493,7 +1572,7 @@ public class ChatActivity extends Activity {
         new Thread(() -> {
             try {
                 final String msgid = MailService.send(ChatActivity.this, db, fAcc, fTo, fSubject,
-                        fText, fAtt, qAuthor, qText, localId);
+                        fText, fAtts, qAuthor, qText, localId);
                 ui.post(() -> {
                     db.finishSend(localId, msgid, MailMessage.ST_SENT);
                     load();
