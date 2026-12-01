@@ -59,6 +59,15 @@ public class MailActionReceiver extends BroadcastReceiver {
                 Db db = new Db(ctx);
                 try {
                     Account a = db.account(account);
+                    if (a == null && thread != null) {
+                        int bar = thread.indexOf('|');
+                        if (bar > 0) {
+                            try {
+                                a = db.account(Long.parseLong(thread.substring(0, bar)));
+                            } catch (Exception ignored) {
+                            }
+                        }
+                    }
                     if (a == null) throw new Exception(L.t("аккаунт не найден"));
                     String subject = db.lastSubject(thread);
                     if (subject == null) subject = "";

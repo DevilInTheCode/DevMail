@@ -227,7 +227,9 @@ public class MainActivity extends Activity {
             if (db.accounts().isEmpty()) {
                 startActivity(new Intent(this, AccountEditActivity.class));
             } else {
-                startActivity(new Intent(this, ComposeActivity.class));
+                Intent compose = new Intent(this, ComposeActivity.class);
+                if (selAccount != -1) compose.putExtra("account", selAccount);
+                startActivity(compose);
             }
         });
         findViewById(R.id.btnRefresh).setOnClickListener(v -> syncNow());

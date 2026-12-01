@@ -63,6 +63,17 @@ public class ComposeActivity extends Activity {
         ad.setDropDownViewResource(R.layout.spinner_dropdown_item);
         spinner.setAdapter(ad);
 
+        // Из списка чатов приходит выбранный ящик — не подставляем молча первый.
+        long wantAccount = getIntent().getLongExtra("account", 0);
+        if (wantAccount != 0) {
+            for (int i = 0; i < accounts.size(); i++) {
+                if (accounts.get(i).id == wantAccount) {
+                    spinner.setSelection(i);
+                    break;
+                }
+            }
+        }
+
         findViewById(R.id.btnBack).setOnClickListener(v -> finish());
         findViewById(R.id.btnSend).setOnClickListener(v -> send());
         findViewById(R.id.btnAttach).setOnClickListener(v -> pick());

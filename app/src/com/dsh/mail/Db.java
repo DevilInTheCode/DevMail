@@ -498,6 +498,46 @@ public class Db extends SQLiteOpenHelper {
         return getWritableDatabase().insertWithOnConflict("messages", null, v, SQLiteDatabase.CONFLICT_IGNORE);
     }
 
+    /**
+     * Локальная копия отправленного письма (uid<0), которой ещё нет на сервере.
+     * Нужна, чтобы синхронизация «Отправленных» не создавала второй пузырь:
+     * Gmail, например, переписывает Message-ID, и по нему копии не склеить.
+     */
+    public long findLocalSent(long accountId, String threadKey, String subject, long date) {
+        if (threadKey == null || threadKey.length() == 0) return 0;
+        Cursor c = getReadableDatabase().rawQuery(
+                "SELECT id, date FROM messages WHERE account_id=? AND outgoing=1 AND uid<0"
+                        + " AND folder=? AND thread_key=?"
+                        + " AND TRIM(COALESCE(subject,''))=TRIM(?)"
+                        + " ORDER BY ABS(date-?) ASC LIMIT 1",
+                new String[]{String.valueOf(accountId), "SENT", threadKey,
+                        subject == null ? "" : subject, String.valueOf(date)});
+        try {
+            if (c.moveToFirst()) {
+                long diff = Math.abs(c.getLong(1) - date);
+                if (diff <= 12L * 60L * 60L * 1000L) return c.getLong(0);
+            }
+        } finally {
+            c.close();
+        }
+        return 0;
+    }
+
+    /** Серверная копия догнала локальную: переносим на неё папку, UID и Message-ID. */
+    public void adoptSent(long id, String folder, long uid, String msgid, long date, String rawPath) {
+        ContentValues v = new ContentValues();
+        v.put("folder", folder);
+        v.put("uid", uid);
+        v.put("date", date);
+        v.put("state", MailMessage.ST_DELIVERED);
+        if (msgid != null && msgid.length() > 0) v.put("msgid", msgid);
+        if (rawPath != null) v.put("raw_path", rawPath);
+        try {
+            getWritableDatabase().update("messages", v, "id=?", new String[]{String.valueOf(id)});
+        } catch (Exception ignored) {
+        }
+    }
+
     public List<MailMessage> thread(String key) {
         List<MailMessage> out = new ArrayList<MailMessage>();
         Cursor c = getReadableDatabase().rawQuery(
@@ -1255,8 +1295,10 @@ public class Db extends SQLiteOpenHelper {
     /** Локальное удаление переписки: с сервера ничего не удаляется, чат скрывается до нового письма. */
     public void deleteChat(String key) {
         SQLiteDatabase d = getWritableDatabase();
+        long cutoff = 0;
         try {
-            Cursor c = d.rawQuery("SELECT raw_path FROM messages WHERE thread_key=?", new String[]{key});
+            Cursor c = d.rawQuery("SELECT raw_path, date FROM messages WHERE thread_key=?",
+                    new String[]{key});
             while (c.moveToNext()) {
                 String rp = c.isNull(0) ? null : c.getString(0);
                 if (rp != null) {
@@ -1265,6 +1307,7 @@ public class Db extends SQLiteOpenHelper {
                     } catch (Exception ignored) {
                     }
                 }
+                cutoff = Math.max(cutoff, c.getLong(1));
             }
             c.close();
         } catch (Exception ignored) {
@@ -1279,7 +1322,10 @@ public class Db extends SQLiteOpenHelper {
         d.delete("cleared_chats", "thread_key=?", new String[]{key});
         ContentValues v = new ContentValues();
         v.put("thread_key", key);
-        v.put("ts", System.currentTimeMillis());
+        // Отсечка — время самого нового удалённого письма, а не часы телефона:
+        // если часы убежали вперёд, письма, пришедшие после удаления, не должны
+        // считаться «старыми» и пропадать.
+        v.put("ts", cutoff > 0 ? cutoff : System.currentTimeMillis());
         d.insertWithOnConflict("deleted_chats", null, v, SQLiteDatabase.CONFLICT_REPLACE);
     }
 

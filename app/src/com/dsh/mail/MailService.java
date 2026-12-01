@@ -713,6 +713,19 @@ public final class MailService {
             return false;
         }
 
+        // Своё отправленное письмо уже лежит в базе локальной копией (uid<0).
+        // Сервер (особенно Gmail) может переписать Message-ID, поэтому склеиваем
+        // не по нему, а по аккаунту, ветке, теме и времени: иначе в чате два пузыря.
+        if (outgoing) {
+            long localId = db.findLocalSent(a.id, mm.threadKey, subject, date);
+            if (localId > 0) {
+                db.adoptSent(localId, folder, uid, mm.msgid, date, rawPath);
+                db.markDelivered(mm.msgid);
+                Log.d(TAG, "adopted " + a.email + " " + folder + " #" + uid + " -> " + localId);
+                return false;
+            }
+        }
+
         long id = db.insertMessage(mm);
         if (outgoing) db.markDelivered(mm.msgid);
         if (id <= 0) {
@@ -1183,9 +1196,9 @@ public final class MailService {
         MailMessage m = new MailMessage();
         m.accountId = a.id;
         m.folder = "SENT";
-        m.uid = -(System.currentTimeMillis() / 1000);
+        m.uid = -(System.currentTimeMillis());
         m.msgid = msgid;
-        m.threadKey = a.id + "|" + peer.toLowerCase();
+        m.threadKey = a.id + "|" + peer.toLowerCase(java.util.Locale.ROOT);
         m.peerEmail = peer;
         m.subject = subject == null ? "" : subject;
         m.date = System.currentTimeMillis();

@@ -91,9 +91,25 @@ public final class LiveSync {
     }
 
     private static void startPool(Context c) {
-        if (!POOL.isEmpty()) return;
         Context app = c.getApplicationContext();
-        for (Account a : new Db(app).accounts()) {
+        List<Account> accs = new Db(app).accounts();
+        if (!POOL.isEmpty()) {
+            // Аккаунт могли добавить/удалить, пока приложение открыто: держим
+            // соединения в соответствии с текущим списком, иначе новый ящик
+            // не получает почту до перезапуска приложения.
+            boolean same = POOL.size() == accs.size();
+            if (same) {
+                for (int i = 0; i < accs.size(); i++) {
+                    if (POOL.get(i).acc.id != accs.get(i).id) {
+                        same = false;
+                        break;
+                    }
+                }
+            }
+            if (same) return;
+            stopPool();
+        }
+        for (Account a : accs) {
             LiveSync l = new LiveSync(app, a);
             POOL.add(l);
             l.start();

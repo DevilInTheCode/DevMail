@@ -2184,7 +2184,19 @@ public class ChatActivity extends Activity {
         }
         final String text = input.getText().toString().trim();
         if (text.isEmpty() && pendingAttach.isEmpty()) return;
-        Account acc = db.account(accountId);
+        // Аккаунт берём из ключа ветки: <id>|<почта>. Это надёжнее extra из
+        // уведомления/поиска — иначе письмо может уйти из чужого ящика.
+        Account acc = null;
+        if (threadKey != null) {
+            int bar = threadKey.indexOf('|');
+            if (bar > 0) {
+                try {
+                    acc = db.account(Long.parseLong(threadKey.substring(0, bar)));
+                } catch (Exception ignored) {
+                }
+            }
+        }
+        if (acc == null) acc = db.account(accountId);
         if (acc == null) {
             List<Account> all = db.accounts();
             if (all.isEmpty()) {
@@ -2193,6 +2205,7 @@ public class ChatActivity extends Activity {
             }
             acc = all.get(0);
         }
+        accountId = acc.id;
         String subject = db.lastSubject(threadKey);
         if (subject == null || subject.trim().isEmpty()) {
             subject = L.t("Без темы");
