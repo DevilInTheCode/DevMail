@@ -350,6 +350,21 @@ public final class L {
         DICT.put("Укажите пароль", "Enter the password");
         DICT.put("Фон убран", "Background removed");
         DICT.put("Фон установлен", "Background set");
+        DICT.put("Фон чата установлен", "Chat background set");
+        DICT.put("Голосовое сообщение", "Voice message");
+        DICT.put("🎤  Голосовое сообщение", "🎤  Voice message");
+        DICT.put("🎤 Голосовое сообщение", "🎤 Voice message");
+        DICT.put("Стоп", "Stop");
+        DICT.put("Отправить", "Send");
+        DICT.put("Идёт запись. Нажмите «Стоп», затем «Отправить».",
+                "Recording. Tap Stop, then Send.");
+        DICT.put("Прослушайте и отправьте или отмените.", "Listen, then send or cancel.");
+        DICT.put("Запись слишком короткая", "Recording is too short");
+        DICT.put("Не удалось начать запись: ", "Could not start recording: ");
+        DICT.put("Запись не получилась", "Recording failed");
+        DICT.put("Голосовое прикреплено — нажмите «Отправить»",
+                "Voice message attached — tap Send");
+        DICT.put("Нет разрешения на микрофон", "No microphone permission");
         DICT.put("Фон чата", "Chat background");
         DICT.put("Фон чата из галереи", "Chat background from gallery");
         DICT.put("Цитата", "Quote");

@@ -18,6 +18,11 @@ import java.io.InputStream;
 /** Мини-редактор фона списка: обрезка рамкой, поворот, затемнение. */
 public class BgEditorActivity extends Activity {
 
+    /** Куда сохранить готовый фон; по умолчанию — фон списка чатов. */
+    public static final String EXTRA_OUT = "out";
+    /** Пропорции рамки обрезки (ширина/высота) — размер экрана. */
+    public static final String EXTRA_ASPECT = "aspect";
+
     private CropView crop;
     private TextView lblDark;
     private int dark;
@@ -60,6 +65,9 @@ public class BgEditorActivity extends Activity {
         });
         lblDark.setText(L.t("Затемнение") + ": 0%");
 
+        if (getIntent() != null) {
+            crop.setAspect(getIntent().getFloatExtra(EXTRA_ASPECT, 0f));
+        }
         Uri uri = getIntent() == null ? null : getIntent().getData();
         if (uri == null) {
             Toast.makeText(this, L.t("Не удалось прочитать изображение"), Toast.LENGTH_SHORT).show();
@@ -130,7 +138,14 @@ public class BgEditorActivity extends Activity {
                     out.recycle();
                     out = scaled;
                 }
-                File f = new File(getFilesDir(), "list_bg.jpg");
+                String outPath = getIntent() == null ? null
+                        : getIntent().getStringExtra(EXTRA_OUT);
+                if (outPath == null || outPath.trim().length() == 0) {
+                    outPath = new File(getFilesDir(), "list_bg.jpg").getAbsolutePath();
+                }
+                File f = new File(outPath);
+                File parent = f.getParentFile();
+                if (parent != null && !parent.exists()) parent.mkdirs();
                 FileOutputStream fos = new FileOutputStream(f);
                 out.compress(Bitmap.CompressFormat.JPEG, 90, fos);
                 fos.close();

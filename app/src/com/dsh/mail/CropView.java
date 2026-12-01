@@ -33,6 +33,8 @@ public class CropView extends View {
     private int mode = MODE_NONE;
     private float lastX, lastY;
     private int darken;
+    /** Желаемое соотношение сторон рамки (ширина/высота); 0 — свободная рамка. */
+    private float aspect;
 
     public CropView(Context c) {
         super(c);
@@ -53,6 +55,15 @@ public class CropView extends View {
         dim.setStyle(Paint.Style.FILL);
         border.setStyle(Paint.Style.STROKE);
         border.setStrokeWidth(Ui.dp(getContext(), 2));
+    }
+
+    /** Рамка по умолчанию под пропорции экрана: сразу видно, что попадёт в фон. */
+    public void setAspect(float wOverH) {
+        aspect = wOverH > 0 ? wOverH : 0;
+        if (bmp != null) {
+            fit();
+            invalidate();
+        }
     }
 
     public void setBitmap(Bitmap b) {
@@ -92,9 +103,22 @@ public class CropView extends View {
         float l = (w - iw) / 2f;
         float t = (h - ih) / 2f;
         image.set(l, t, l + iw, t + ih);
-        // отступ, чтобы за углы было удобно тянуть
-        float inset = Math.min(iw, ih) * 0.06f;
-        crop.set(image.left + inset, image.top + inset, image.right - inset, image.bottom - inset);
+        if (aspect > 0) {
+            // Наибольший прямоугольник нужных пропорций внутри картинки.
+            float cw = iw;
+            float ch = cw / aspect;
+            if (ch > ih) {
+                ch = ih;
+                cw = ch * aspect;
+            }
+            float cx = (w - cw) / 2f;
+            float cy = (h - ch) / 2f;
+            crop.set(cx, cy, cx + cw, cy + ch);
+        } else {
+            // отступ, чтобы за углы было удобно тянуть
+            float inset = Math.min(iw, ih) * 0.06f;
+            crop.set(image.left + inset, image.top + inset, image.right - inset, image.bottom - inset);
+        }
     }
 
     @Override

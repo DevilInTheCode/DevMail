@@ -958,6 +958,18 @@ public final class MailService {
                 MimeBodyPart filePart = new MimeBodyPart();
                 filePart.attachFile(f);
                 filePart.setFileName(f.getName());
+                // Голосовые (.m4a и пр.) JavaMail по умолчанию отдаёт как
+                // application/octet-stream — ставим точный audio/* тип, чтобы
+                // другие клиенты показывали плеер, а не «файл».
+                String gn = f.getName().toLowerCase(java.util.Locale.ROOT);
+                int gd = gn.lastIndexOf('.');
+                if (gd > 0) {
+                    String gmt = android.webkit.MimeTypeMap.getSingleton()
+                            .getMimeTypeFromExtension(gn.substring(gd + 1));
+                    if (gmt != null && gmt.startsWith("audio/")) {
+                        filePart.setHeader("Content-Type", gmt);
+                    }
+                }
                 mp.addBodyPart(filePart);
             }
             m.setContent(mp);

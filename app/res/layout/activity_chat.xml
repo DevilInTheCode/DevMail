@@ -215,6 +215,40 @@
             android:paddingBottom="6dp"
             android:stackFromBottom="true" />
 
+        <LinearLayout
+            android:id="@+id/unreadBar"
+            android:layout_width="match_parent"
+            android:layout_height="42dp"
+            android:layout_gravity="top"
+            android:orientation="horizontal"
+            android:gravity="center_vertical"
+            android:layout_marginLeft="10dp"
+            android:layout_marginRight="10dp"
+            android:layout_marginTop="6dp"
+            android:paddingLeft="16dp"
+            android:paddingRight="16dp"
+            android:background="@drawable/unread_bar_bg"
+            android:clickable="true"
+            android:visibility="gone">
+
+            <TextView
+                android:id="@+id/unreadBarText"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="Непрочитанные сообщения"
+                android:textSize="14sp"
+                android:textStyle="bold"
+                android:textColor="?attr/c_text" />
+
+            <ImageView
+                android:layout_width="20dp"
+                android:layout_height="20dp"
+                android:src="@drawable/ic_arrow_down"
+                android:scaleType="fitCenter"
+                android:tint="?attr/c_text2" />
+        </LinearLayout>
+
         <TextView
             android:id="@+id/floatDate"
             android:layout_width="wrap_content"

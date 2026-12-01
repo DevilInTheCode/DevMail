@@ -668,6 +668,10 @@ public class MainActivity extends Activity {
             if (res == RESULT_OK && data != null && data.getData() != null) {
                 Intent ed = new Intent(this, BgEditorActivity.class);
                 ed.setData(data.getData());
+                ed.putExtra(BgEditorActivity.EXTRA_OUT, listBgFile().getAbsolutePath());
+                android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+                ed.putExtra(BgEditorActivity.EXTRA_ASPECT,
+                        dm.widthPixels / (float) Math.max(1, dm.heightPixels));
                 startActivityForResult(ed, REQ_EDIT_BG);
             }
             return;
@@ -761,10 +765,11 @@ public class MainActivity extends Activity {
                 .setTitle(L.t("Разблокировать всех?"))
                 .setMessage(L.t("Будет разблокировано контактов: ") + keys.size())
                 .setPositiveButton(L.t("Разблокировать всех"), (d, w) -> {
-                    for (String key : keys) db.setBlocked(key, false);
+                    int n = db.unblockAll();
                     applyBlockedRow();
                     reload();
-                    Toast.makeText(this, L.t("Контакты разблокированы"), Toast.LENGTH_SHORT).show();
+                    Toast.makeText(this, L.t("Разблокировано контактов: ") + n,
+                            Toast.LENGTH_SHORT).show();
                 })
                 .setNegativeButton(L.t("Отмена"), null)
                 .show();

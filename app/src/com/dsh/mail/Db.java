@@ -805,6 +805,33 @@ public class Db extends SQLiteOpenHelper {
 
     public void setBlocked(String key, boolean on) {
         setFlag(key, "blocked", on);
+        if (on) {
+            // Запоминаем, что контакт уже знаком: после разблокировки не показываем
+            // снова плашку «Новый контакт» с кнопками принять/заблокировать.
+            setFlag(key, "accepted", true);
+        }
+    }
+
+    /**
+     * Снимает блокировку со всех контактов. Возвращает число разблокированных.
+     * История и флаги чатов остаются, поэтому после разблокировки переписки
+     * сразу возвращаются в список.
+     */
+    public int unblockAll() {
+        int n = 0;
+        Cursor c = getReadableDatabase().rawQuery(
+                "SELECT COUNT(*) FROM chat_flags WHERE blocked=1", null);
+        try {
+            if (c.moveToFirst()) n = c.getInt(0);
+        } finally {
+            c.close();
+        }
+        try {
+            getWritableDatabase().execSQL(
+                    "UPDATE chat_flags SET blocked=0, accepted=1 WHERE blocked=1");
+        } catch (Exception ignored) {
+        }
+        return n;
     }
 
     public boolean isAccepted(String key) {

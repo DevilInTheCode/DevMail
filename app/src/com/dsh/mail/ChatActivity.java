@@ -1,10 +1,12 @@
 package com.dsh.mail;
 
+import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.DatePickerDialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
+import android.content.pm.PackageManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -12,6 +14,7 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.media.MediaRecorder;
 import android.provider.OpenableColumns;
 import android.database.Cursor;
 import android.graphics.Bitmap;
@@ -24,6 +27,7 @@ import android.text.Editable;
 import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.inputmethod.InputMethodManager;
 import android.webkit.MimeTypeMap;
 import android.widget.AbsListView;
@@ -53,6 +57,8 @@ public class ChatActivity extends Activity {
     private static final int REQ_BG = 24;
     private static final int REQ_EXPORT = 25;
     private static final int REQ_AVATAR = 26;
+    private static final int REQ_BG_EDIT = 27;
+    private static final int REQ_MIC = 30;
 
     private Db db;
     private String threadKey;
@@ -65,6 +71,12 @@ public class ChatActivity extends Activity {
     private EditText input;
     private ImageView btnAttach;
     private final List<File> pendingAttach = new ArrayList<File>();
+    private MediaRecorder recorder;
+    private File voiceFile;
+    private boolean voiceRunning;
+    private long voiceStart;
+    private AlertDialog voiceDialog;
+    private Runnable voiceTicker;
     private LinearLayout attachBox;
     private File cameraFile;
     private boolean debugChat;
@@ -86,6 +98,7 @@ public class ChatActivity extends Activity {
     private TextView replyText;
     private View floatDate;
     private TextView floatDateText;
+    private View unreadBar;
     private View btnDown;
     private TextView btnDownCount;
     private View chatSearchBar;
@@ -184,6 +197,14 @@ public class ChatActivity extends Activity {
 
         floatDate = findViewById(R.id.floatDate);
         floatDateText = (TextView) floatDate;
+        unreadBar = findViewById(R.id.unreadBar);
+        if (unreadBar != null) {
+            unreadBar.setOnClickListener(v -> {
+                int div = adapter.newDividerPos();
+                if (div >= 0) jumpTo(div, Ui.dp(this, 8));
+                else scrollToBottom();
+            });
+        }
         btnDown = findViewById(R.id.btnDown);
         btnDownCount = (TextView) findViewById(R.id.btnDownCount);
         floatDate.setOnClickListener(v -> showDatePicker());
@@ -347,6 +368,7 @@ public class ChatActivity extends Activity {
                     } else if (w == 5) {
                         if (blocked) {
                             db.setBlocked(threadKey, false);
+                            db.setAccepted(threadKey, true);
                             Toast.makeText(this, L.t("Контакт разблокирован"),
                                     Toast.LENGTH_SHORT).show();
                         } else {
@@ -453,45 +475,21 @@ public class ChatActivity extends Activity {
         }
     }
 
+    /** Открывает редактор фона чата: рамка сразу под пропорции экрана. */
+    private void startBgEditor(Uri uri) {
+        Intent ed = new Intent(this, BgEditorActivity.class);
+        ed.setData(uri);
+        ed.putExtra(BgEditorActivity.EXTRA_OUT, bgFile().getAbsolutePath());
+        android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+        ed.putExtra(BgEditorActivity.EXTRA_ASPECT,
+                dm.widthPixels / (float) Math.max(1, dm.heightPixels));
+        startActivityForResult(ed, REQ_BG_EDIT);
+    }
+
     private File bgFile() {
         File dir = new File(getFilesDir(), "bg");
         if (!dir.exists()) dir.mkdirs();
         return new File(dir, "bg_" + Integer.toHexString(threadKey.hashCode()) + ".jpg");
-    }
-
-    private void saveBg(final Uri uri) {
-        Toast.makeText(this, L.t("Готовим фон…"), Toast.LENGTH_SHORT).show();
-        new Thread(() -> {
-            try {
-                BitmapFactory.Options o = new BitmapFactory.Options();
-                o.inJustDecodeBounds = true;
-                InputStream probe = getContentResolver().openInputStream(uri);
-                BitmapFactory.decodeStream(probe, null, o);
-                probe.close();
-                if (o.outWidth <= 0 || o.outHeight <= 0) throw new Exception(L.t("это не картинка"));
-                int sample = 1;
-                while (o.outWidth / (sample * 2) >= 2000 && o.outHeight / (sample * 2) >= 2000) sample *= 2;
-                o.inJustDecodeBounds = false;
-                o.inSampleSize = sample;
-                InputStream in = getContentResolver().openInputStream(uri);
-                Bitmap bmp = BitmapFactory.decodeStream(in, null, o);
-                in.close();
-                if (bmp == null) throw new Exception(L.t("не удалось прочитать изображение"));
-                File f = bgFile();
-                FileOutputStream out = new FileOutputStream(f);
-                bmp.compress(Bitmap.CompressFormat.JPEG, 90, out);
-                out.close();
-                bmp.recycle();
-                db.setChatBg(threadKey, f.getAbsolutePath());
-                ui.post(() -> {
-                    applyChatBg();
-                    Toast.makeText(this, L.t("Фон установлен"), Toast.LENGTH_SHORT).show();
-                });
-            } catch (final Exception e) {
-                ui.post(() -> Toast.makeText(this, L.t("Не удалось поставить фон: ") + e.getMessage(),
-                        Toast.LENGTH_LONG).show());
-            }
-        }).start();
     }
 
     private void clearBg() {
@@ -524,7 +522,7 @@ public class ChatActivity extends Activity {
             }
             Drawable photo = new BitmapDrawable(getResources(), bmp);
             GradientDrawable scrim = new GradientDrawable();
-            scrim.setColor(0x66000000);
+            scrim.setColor(0x33000000);
             list.setBackground(new LayerDrawable(new Drawable[]{photo, scrim}));
         } catch (Throwable ignored) {
             list.setBackground(null);
@@ -846,6 +844,7 @@ public class ChatActivity extends Activity {
         int unread = adapter.unreadAfter(last, readMark);
         btnDownCount.setText(unread > 99 ? "99+" : String.valueOf(unread));
         btnDownCount.setVisibility(unread > 0 ? View.VISIBLE : View.GONE);
+        updateUnreadBar(last);
         setDownVisible(adapter.hasMessagesAfter(last));
     }
 
@@ -868,11 +867,31 @@ public class ChatActivity extends Activity {
         Notifier.cancelThread(this, threadKey);
         if (readMark >= max) return;
         readMark = max;
-        newMark = max;
         adapter.setReadMark(readMark);
-        adapter.clearNewDivider();
         db.markThreadSeen(threadKey);
         adapter.notifyDataSetChanged();
+        // Разделитель «Непрочитанные» не убираем: он остаётся меткой до конца
+        // просмотра чата, как в Telegram. При следующем открытии его уже не будет.
+    }
+
+    /** Плашка «Непрочитанные сообщения» над списком: видна, пока разделитель ниже экрана. */
+    private void updateUnreadBar(int lastVisible) {
+        if (unreadBar == null) return;
+        int div = adapter.newDividerPos();
+        boolean show = div >= 0 && div > lastVisible && adapter.getCount() > 0;
+        unreadBar.setVisibility(show ? View.VISIBLE : View.GONE);
+        // Плавающая дата не должна наезжать на плашку «Непрочитанные сообщения».
+        if (floatDate != null) {
+            ViewGroup.LayoutParams lp = floatDate.getLayoutParams();
+            if (lp instanceof ViewGroup.MarginLayoutParams) {
+                ViewGroup.MarginLayoutParams mlp = (ViewGroup.MarginLayoutParams) lp;
+                int want = show ? Ui.dp(this, 52) : Ui.dp(this, 8);
+                if (mlp.topMargin != want) {
+                    mlp.topMargin = want;
+                    floatDate.setLayoutParams(mlp);
+                }
+            }
+        }
     }
 
     private void setDownVisible(boolean show) {
@@ -1063,7 +1082,8 @@ public class ChatActivity extends Activity {
             if (m.hasAttach) map.put(m.id, db.attachments(m.id));
         }
         adapter.setSearchNeedle(needle);
-        adapter.setMessages(hits, map, 0);
+        // В результатах поиска разделитель «Непрочитанные» не нужен.
+        adapter.setMessages(hits, map, -1);
         chatSearchCount.setText(hits.isEmpty() ? "0/0" : (searchIdx + 1) + "/" + hits.size());
         if (searchIdx >= 0) {
             MailMessage m = hits.get(searchIdx);
@@ -1172,7 +1192,8 @@ public class ChatActivity extends Activity {
     }
 
     private void showAttachMenu() {
-        final String[] items = {L.t("🖼  Изображение из галереи"), L.t("📷  Снимок с камеры"), L.t("📄  Файл")};
+        final String[] items = {L.t("🖼  Изображение из галереи"), L.t("📷  Снимок с камеры"),
+                L.t("📄  Файл"), L.t("🎤  Голосовое сообщение")};
         new AlertDialog.Builder(this)
                 .setTitle(L.t("Прикрепить"))
                 .setItems(items, (d, w) -> {
@@ -1180,12 +1201,181 @@ public class ChatActivity extends Activity {
                         pickGallery();
                     } else if (w == 1) {
                         takePhoto();
-                    } else {
+                    } else if (w == 2) {
                         pickFile();
+                    } else {
+                        startVoiceMessage();
                     }
                 })
                 .setNegativeButton(L.t("Отмена"), null)
                 .show();
+    }
+
+    /** Голосовое сообщение: запись с микрофона, затем отправка вложением. */
+    private void startVoiceMessage() {
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
+                != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_MIC);
+            return;
+        }
+        showVoiceDialog();
+    }
+
+    private void showVoiceDialog() {
+        final LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        int pad = Ui.dp(this, 20);
+        box.setPadding(pad, pad, pad, pad);
+
+        TextView title = new TextView(this);
+        title.setText(L.t("Голосовое сообщение"));
+        title.setTextSize(17);
+        title.setTypeface(title.getTypeface(), android.graphics.Typeface.BOLD);
+        title.setTextColor(Ui.attr(this, R.attr.c_text));
+        title.setGravity(Gravity.CENTER);
+        box.addView(title);
+
+        final TextView timer = new TextView(this);
+        timer.setText("0:00");
+        timer.setTextSize(32);
+        timer.setTypeface(timer.getTypeface(), android.graphics.Typeface.BOLD);
+        timer.setTextColor(Ui.attr(this, R.attr.c_accent));
+        timer.setGravity(Gravity.CENTER);
+        timer.setPadding(0, Ui.dp(this, 14), 0, Ui.dp(this, 10));
+        box.addView(timer);
+
+        final TextView hint = new TextView(this);
+        hint.setText(L.t("Идёт запись. Нажмите «Стоп», затем «Отправить»."));
+        hint.setTextSize(12);
+        hint.setTextColor(Ui.attr(this, R.attr.c_text2));
+        hint.setGravity(Gravity.CENTER);
+        box.addView(hint);
+
+        voiceDialog = new AlertDialog.Builder(this)
+                .setView(box)
+                .setPositiveButton(L.t("Стоп"), null)
+                .setNegativeButton(L.t("Отмена"), null)
+                .create();
+        voiceDialog.setOnShowListener(d -> {
+            voiceDialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+                if (voiceRunning) {
+                    stopRecording();
+                    if (voiceFile == null || voiceFile.length() < 256) {
+                        cancelRecording();
+                        voiceDialog.dismiss();
+                        Toast.makeText(this, L.t("Запись слишком короткая"),
+                                Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    voiceDialog.getButton(AlertDialog.BUTTON_POSITIVE).setText(L.t("Отправить"));
+                    hint.setText(L.t("Прослушайте и отправьте или отмените."));
+                } else {
+                    sendVoiceAttachment();
+                }
+            });
+            voiceDialog.getButton(AlertDialog.BUTTON_NEGATIVE)
+                    .setOnClickListener(v -> {
+                        cancelRecording();
+                        voiceDialog.dismiss();
+                    });
+        });
+        voiceDialog.setOnDismissListener(d -> {
+            if (voiceRunning) cancelRecording();
+            voiceDialog = null;
+        });
+        voiceDialog.show();
+        startRecording(timer, hint);
+    }
+
+    private void startRecording(final TextView timer, final TextView hint) {
+        try {
+            File dir = new File(getCacheDir(), "send");
+            if (!dir.exists()) dir.mkdirs();
+            voiceFile = new File(dir, "voice_" + System.currentTimeMillis() + ".m4a");
+            recorder = new MediaRecorder();
+            recorder.setAudioSource(MediaRecorder.AudioSource.MIC);
+            recorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4);
+            recorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC);
+            recorder.setAudioSamplingRate(44100);
+            recorder.setAudioEncodingBitRate(64000);
+            recorder.setOutputFile(voiceFile.getAbsolutePath());
+            recorder.prepare();
+            recorder.start();
+            voiceRunning = true;
+            voiceStart = System.currentTimeMillis();
+            voiceTicker = new Runnable() {
+                @Override
+                public void run() {
+                    if (!voiceRunning) return;
+                    long sec = (System.currentTimeMillis() - voiceStart) / 1000;
+                    timer.setText(String.format(Locale.US, "%d:%02d", sec / 60, sec % 60));
+                    ui.postDelayed(this, 300);
+                }
+            };
+            ui.post(voiceTicker);
+        } catch (Throwable e) {
+            safeStopRecorder();
+            if (voiceFile != null) voiceFile.delete();
+            voiceFile = null;
+            Toast.makeText(this, L.t("Не удалось начать запись: ") + e.getMessage(),
+                    Toast.LENGTH_LONG).show();
+            if (voiceDialog != null) voiceDialog.dismiss();
+        }
+    }
+
+    private void stopRecording() {
+        if (!voiceRunning) return;
+        voiceRunning = false;
+        if (voiceTicker != null) ui.removeCallbacks(voiceTicker);
+        safeStopRecorder();
+    }
+
+    private void safeStopRecorder() {
+        if (recorder == null) return;
+        try {
+            recorder.stop();
+        } catch (Throwable ignored) {
+        }
+        try {
+            recorder.release();
+        } catch (Throwable ignored) {
+        }
+        recorder = null;
+    }
+
+    private void cancelRecording() {
+        stopRecording();
+        if (voiceFile != null) {
+            voiceFile.delete();
+            voiceFile = null;
+        }
+    }
+
+    private void sendVoiceAttachment() {
+        stopRecording();
+        if (voiceFile == null || !voiceFile.exists() || voiceFile.length() == 0) {
+            Toast.makeText(this, L.t("Запись не получилась"), Toast.LENGTH_SHORT).show();
+            return;
+        }
+        pendingAttach.add(voiceFile);
+        voiceFile = null;
+        renderAttachList();
+        Toast.makeText(this, L.t("Голосовое прикреплено — нажмите «Отправить»"),
+                Toast.LENGTH_SHORT).show();
+        if (voiceDialog != null) voiceDialog.dismiss();
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int req, String[] perms, int[] res) {
+        super.onRequestPermissionsResult(req, perms, res);
+        if (req == REQ_MIC) {
+            if (res.length > 0 && res[0] == PackageManager.PERMISSION_GRANTED) {
+                showVoiceDialog();
+            } else {
+                Toast.makeText(this, L.t("Нет разрешения на микрофон"),
+                        Toast.LENGTH_SHORT).show();
+            }
+        }
     }
 
     private void pickGallery() {
@@ -1250,6 +1440,14 @@ public class ChatActivity extends Activity {
             }
             return;
         }
+        if (req == REQ_BG_EDIT) {
+            if (res == RESULT_OK) {
+                db.setChatBg(threadKey, bgFile().getAbsolutePath());
+                applyChatBg();
+                Toast.makeText(this, L.t("Фон чата установлен"), Toast.LENGTH_SHORT).show();
+            }
+            return;
+        }
         if (res != RESULT_OK) return;
         Uri uri = data == null ? null : data.getData();
         if (uri == null) return;
@@ -1262,7 +1460,7 @@ public class ChatActivity extends Activity {
         } else if (req == REQ_GALLERY) {
             attachFromUri(uri, "photo.jpg");
         } else if (req == REQ_BG) {
-            saveBg(uri);
+            startBgEditor(uri);
         }
     }
 
@@ -1303,7 +1501,8 @@ public class ChatActivity extends Activity {
             row.setPadding(0, Ui.dp(this, 3), 0, Ui.dp(this, 3));
 
             TextView name = new TextView(this);
-            name.setText("\uD83D\uDCCE " + f.getName() + "  ·  " + attachSize(f.length()));
+            String shown = looksVoice(f) ? L.t("Голосовое сообщение") : f.getName();
+            name.setText("\uD83D\uDCCE " + shown + "  ·  " + attachSize(f.length()));
             name.setTextSize(13);
             name.setTextColor(Ui.attr(this, R.attr.c_text));
             name.setSingleLine(true);
@@ -1339,6 +1538,22 @@ public class ChatActivity extends Activity {
             sb.append(files.get(i).getName());
         }
         return sb.toString();
+    }
+
+    private boolean looksVoice(File f) {
+        if (f == null) return false;
+        String n = f.getName().toLowerCase(Locale.ROOT);
+        return n.endsWith(".m4a") || n.endsWith(".aac") || n.endsWith(".mp3")
+                || n.endsWith(".ogg") || n.endsWith(".opus") || n.endsWith(".amr")
+                || n.endsWith(".wav");
+    }
+
+    private boolean allVoice(List<File> files) {
+        if (files == null || files.isEmpty()) return false;
+        for (File f : files) {
+            if (!looksVoice(f)) return false;
+        }
+        return true;
     }
 
     private String attachSize(long bytes) {
@@ -1562,7 +1777,14 @@ public class ChatActivity extends Activity {
         loc.peerEmail = fTo;
         loc.subject = fSubject;
         loc.date = System.currentTimeMillis();
-        String body = fText.length() == 0 ? "📎 " + attachNames(fAtts) : fText;
+        String body;
+        if (fText.length() > 0) {
+            body = fText;
+        } else if (!fAtts.isEmpty() && allVoice(fAtts)) {
+            body = "🎤 " + L.t("Голосовое сообщение");
+        } else {
+            body = "📎 " + attachNames(fAtts);
+        }
         loc.body = body;
         String snip = body.replace('\n', ' ').replace('\r', ' ').replaceAll("\\s+", " ").trim();
         if (snip.length() > 120) snip = snip.substring(0, 120) + "…";
@@ -1574,6 +1796,28 @@ public class ChatActivity extends Activity {
         loc.quoteText = qText;
         loc.state = MailMessage.ST_SENDING;
         final long localId = db.insertMessage(loc);
+        if (localId > 0 && !fAtts.isEmpty()) {
+            // Сохраняем копии вложений локально: пузырь сразу показывает картинку
+            // или голосовое с плеером, не дожидаясь синхронизации «Отправленных».
+            for (File f : fAtts) {
+                if (f == null || !f.exists()) continue;
+                AttachmentInfo ai = new AttachmentInfo();
+                ai.messageId = localId;
+                ai.part = -1;
+                ai.name = f.getName();
+                ai.size = f.length();
+                String n = f.getName().toLowerCase(Locale.ROOT);
+                int dot = n.lastIndexOf('.');
+                String ext = dot > 0 ? n.substring(dot + 1) : "";
+                String mt = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext);
+                ai.mime = mt == null ? "application/octet-stream" : mt;
+                db.addAttachment(ai);
+                try {
+                    AttachStore.storeLocal(this, db, ai, f);
+                } catch (Throwable ignored) {
+                }
+            }
+        }
         load();
 
         new Thread(() -> {
@@ -1598,5 +1842,12 @@ public class ChatActivity extends Activity {
                 });
             }
         }).start();
+    }
+
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        VoiceView.stop();
+        cancelRecording();
     }
 }

@@ -29,6 +29,17 @@ public class AttachmentInfo {
                 || n.endsWith(".heic") || n.endsWith(".heif");
     }
 
+    public boolean isAudio() {
+        if (mime != null) {
+            String m = mime.toLowerCase(Locale.ROOT);
+            if (m.startsWith("audio/")) return true;
+        }
+        String n = name == null ? "" : name.toLowerCase(Locale.ROOT);
+        return n.endsWith(".m4a") || n.endsWith(".aac") || n.endsWith(".mp3")
+                || n.endsWith(".ogg") || n.endsWith(".opus") || n.endsWith(".amr")
+                || n.endsWith(".wav") || n.endsWith(".3gp");
+    }
+
     public String prettySize() {
         if (size <= 0) return "";
         if (size < 1024) return size + L.t(" Б");

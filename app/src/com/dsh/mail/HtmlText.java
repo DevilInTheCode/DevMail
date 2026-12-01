@@ -20,6 +20,10 @@ public final class HtmlText {
         // Незакрытый style/script: режем до конца — лучше без хвоста CSS, чем с ним.
         s = s.replaceAll("(?is)<(style|script)\\b[^>]*>.*$", " ");
         s = s.replaceAll("(?is)</?(style|script|head)\\b[^>]*>", " ");
+        // Цитаты из Gmail/Yahoo/Thunderbird: div с классом → blockquote, чтобы
+        // Android-парсер дал QuoteSpan и Quoted.style подсветил цитируемый текст.
+        s = s.replaceAll("(?is)<div[^>]*class=\"[^\"]*(gmail_quote|yahoo_quote|moz-cite-prefix)[^\"]*\"[^>]*>",
+                "<blockquote>");
         return layout(s);
     }
 
@@ -33,7 +37,10 @@ public final class HtmlText {
         s = s.replaceAll("(?is)<br\\s*/?>", "<br>");
         s = s.replaceAll("(?is)</t[dh]\\s*>", " ");
         s = s.replaceAll("(?is)</tr\\s*>", "<br>");
-        s = s.replaceAll("(?is)</(div|p|li|ul|ol|h[1-6]|blockquote|header|footer|section|article|table)\\s*>", "<br>");
+        s = s.replaceAll("(?is)</(div|p|li|ul|ol|h[1-6]|header|footer|section|article|table)\\s*>", "<br>");
+        // Закрывающий blockquote сохраняем (с переносом), чтобы цитата не «съедала»
+        // весь остаток письма: QuoteSpan должен закончиться на своей границе.
+        s = s.replaceAll("(?is)</blockquote\\s*>", "<br></blockquote>");
         s = s.replaceAll("(?is)(<br>\\s*){3,}", "<br><br>");
         return s;
     }

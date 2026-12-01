@@ -75,6 +75,37 @@ public class MsgAdapter extends BaseAdapter {
         }
         box.setVisibility(View.VISIBLE);
         for (final AttachmentInfo a : list) {
+            if (a.isAudio()) {
+                if (a.downloaded()) {
+                    VoiceView vv = new VoiceView(ctx, a.path);
+                    LinearLayout.LayoutParams vlp = new LinearLayout.LayoutParams(
+                            dp(230), ViewGroup.LayoutParams.WRAP_CONTENT);
+                    vlp.topMargin = dp(4);
+                    vv.setLayoutParams(vlp);
+                    box.addView(vv);
+                } else {
+                    TextView row = new TextView(ctx);
+                    LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT);
+                    lp.topMargin = dp(4);
+                    row.setLayoutParams(lp);
+                    row.setTextSize(13);
+                    row.setTextColor(Ui.attr(ctx, R.attr.c_text));
+                    row.setBackgroundResource(R.drawable.chip_bg);
+                    row.setPadding(dp(10), dp(7), dp(10), dp(7));
+                    StringBuilder sb = new StringBuilder("🎤 ").append(a.name);
+                    String sz = a.prettySize();
+                    if (sz.length() > 0) sb.append(" · ").append(sz);
+                    sb.append(" · ⬇ ").append(L.t("Загрузить"));
+                    row.setText(sb.toString());
+                    row.setOnClickListener(x -> {
+                        if (onAttach != null) onAttach.onAttach(m, a);
+                    });
+                    box.addView(row);
+                }
+                continue;
+            }
             if (a.isImage() && a.downloaded()) {
                 ImageView iv = new ImageView(ctx);
                 LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
@@ -356,6 +387,7 @@ public class MsgAdapter extends BaseAdapter {
             } catch (Throwable ignored) {
             }
         }
+        text = Quoted.style(ctx, text);
         body.setText(text);
         if (needle.length() > 0) highlightWord(body);
         boolean hasAtts = atts.get(m.id) != null && !atts.get(m.id).isEmpty();
