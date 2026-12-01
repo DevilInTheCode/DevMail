@@ -72,6 +72,10 @@ public final class Avatars {
         Bitmap cached = MEM.get(k);
         if (cached != null && !cached.isRecycled()) return cached;
         File f = file(c, email);
+        if (!f.exists() || f.length() == 0) {
+            // Ручного фото нет — показываем скачанную из Gravatar (если есть).
+            f = Gravatar.cacheFile(c, email);
+        }
         if (!f.exists() || f.length() == 0) return null;
         Bitmap bm = null;
         try {

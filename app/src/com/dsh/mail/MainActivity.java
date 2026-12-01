@@ -235,6 +235,7 @@ public class MainActivity extends Activity {
 
         findViewById(R.id.btnTheme).setOnClickListener(v -> showThemeList());
         findViewById(R.id.btnListBg).setOnClickListener(v -> showListBgMenu());
+        findViewById(R.id.btnGravatar).setOnClickListener(v -> toggleGravatar());
         findViewById(R.id.btnBlocked).setOnClickListener(v -> confirmUnblockAll());
         SeekBar seek = (SeekBar) findViewById(R.id.seekRowAlpha);
         seek.setMax(90);
@@ -270,6 +271,7 @@ public class MainActivity extends Activity {
         reload();
         applyThemeChips();
         applyListStyle();
+        applyGravatarRow();
         applyLangChips();
         applyAutoDl();
         applyJournal();
@@ -583,6 +585,33 @@ public class MainActivity extends Activity {
                 .setTitle(L.t("Тема оформления"))
                 .setItems(Themes.names(this), (d, which) -> pickTheme(which))
                 .show();
+    }
+
+    private void applyGravatarRow() {
+        TextView t = (TextView) findViewById(R.id.btnGravatar);
+        if (t == null) return;
+        t.setText(L.t("Аватарки из Gravatar") + ": "
+                + L.t(Gravatar.enabled(this) ? "включены" : "выключены"));
+    }
+
+    private void toggleGravatar() {
+        boolean on = !Gravatar.enabled(this);
+        Gravatar.setEnabled(this, on);
+        applyGravatarRow();
+        if (on && chatAdapter != null) {
+            List<String> emails = new ArrayList<String>();
+            for (int i = 0; i < chatAdapter.getCount(); i++) {
+                ChatItem c = chatAdapter.item(i);
+                if (c.email != null) emails.add(c.email);
+            }
+            Gravatar.ensure(this, emails, () -> {
+                if (chatAdapter != null) chatAdapter.notifyDataSetChanged();
+            });
+        } else if (chatAdapter != null) {
+            chatAdapter.notifyDataSetChanged();
+        }
+        Toast.makeText(this, L.t(on ? "Аватарки из Gravatar включены"
+                : "Аватарки из Gravatar выключены"), Toast.LENGTH_SHORT).show();
     }
 
     private void applyThemeChips() {
@@ -1152,6 +1181,13 @@ public class MainActivity extends Activity {
         for (int i = 0; i < accs.size(); i++) accColors.put(accs.get(i).id, Ui.palette(i));
         chatAdapter.setAccountColors(accColors);
         chatAdapter.setItems(chats, accs.size() > 1 && selAccount == -1, drafts());
+        List<String> peerEmails = new ArrayList<String>();
+        for (ChatItem c : chats) {
+            if (c.email != null && !"debug".equals(c.threadKey)) peerEmails.add(c.email);
+        }
+        Gravatar.ensure(this, peerEmails, () -> {
+            if (chatAdapter != null) chatAdapter.notifyDataSetChanged();
+        });
         if (selMode) {
             Set<String> present = new HashSet<String>();
             for (ChatItem c : chats) present.add(c.threadKey);

@@ -135,6 +135,13 @@ public class ChatActivity extends Activity {
         findViewById(R.id.avatarBox).setOnClickListener(v -> showContactCard());
         findViewById(R.id.peerInfo).setOnClickListener(v -> showContactCard());
         applyAvatar();
+        if (!Db.DEBUG_THREAD.equals(threadKey) && peerEmail.length() > 0) {
+            List<String> avatars = new ArrayList<String>();
+            avatars.add(peerEmail);
+            Gravatar.ensure(this, avatars, () -> {
+                if (!isFinishing()) applyAvatar();
+            });
+        }
         peerNameView.setText(peerName);
         ((TextView) findViewById(R.id.peerEmail)).setText(peerEmail);
         findViewById(R.id.btnBack).setOnClickListener(v -> finish());
