@@ -11,8 +11,8 @@ import android.widget.Toast;
 
 /**
  * Мой QR-код с приглашением в зашифрованный диалог.
- * Внутри — ссылка devmail://invite?email=...&key=..., её же можно отправить
- * текстом из мессенджера.
+ * Внутри — ссылка devmail://invite?email=...&key=...&mb=...&me=..., её же можно
+ * отправить текстом из мессенджера. mb/me — случайные метки шифрованного блока.
  */
 public class QrActivity extends Activity {
 
@@ -28,7 +28,9 @@ public class QrActivity extends Activity {
         String key = getIntent().getStringExtra("key");
         if (email == null) email = "";
         if (key == null) key = "";
-        final String link = E2E.inviteUri(email, key);
+        String mb = getIntent().getStringExtra("mb");
+        String me = getIntent().getStringExtra("me");
+        final String link = E2E.inviteUri(email, key, mb, me);
 
         ((TextView) findViewById(R.id.qrTitle)).setText(L.t("Мой QR-код"));
         ((TextView) findViewById(R.id.qrHint)).setText(L.t(

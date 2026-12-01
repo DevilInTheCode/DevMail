@@ -595,8 +595,18 @@ public final class MailService {
         String encRaw = null;
         if (E2E.looksEncrypted(body)) {
             enc = true;
-            String decoded = chatKey == null ? null : E2E.decryptBlock(chatKey, body);
+            String[] chatMarkers = chatKey == null ? null : db.chatMarkers(msgThread);
+            String mk0 = chatMarkers == null ? null : chatMarkers[0];
+            String mk1 = chatMarkers == null ? null : chatMarkers[1];
+            E2E.Block blk = E2E.findBlock(body, mk0, mk1);
+            String decoded = chatKey == null ? null : E2E.decryptBlock(chatKey, body, mk0, mk1);
             if (decoded != null) {
+                // Собеседник сгенерировал метки сам — запоминаем их, чтобы
+                // ответы уходили с тем же случайным обрамлением.
+                if (chatMarkers == null && blk != null && blk.beginToken != null
+                        && blk.endToken != null) {
+                    db.setChatMarkers(msgThread, blk.beginToken, blk.endToken);
+                }
                 // Бывает пустое тело: письмо состояло только из вложения.
                 body = decoded;
                 if (body.length() == 0) {
@@ -1073,7 +1083,10 @@ public final class MailService {
                     tmpContainers.add(box);
                 }
             }
-            String block = E2E.encryptBlock(cryptKey, full);
+            String[] mk = db.chatMarkers(threadForKey);
+            if (mk == null) mk = db.ensureMarkers(threadForKey);
+            String block = mk == null ? E2E.encryptBlock(cryptKey, full)
+                    : E2E.encryptBlock(cryptKey, full, mk[0], mk[1]);
             if (block == null) throw new Exception(L.t("Не удалось зашифровать письмо"));
             wire = block;
             enc = true;

@@ -69,12 +69,19 @@
 
         <ImageView
             android:id="@+id/btnChatSearch"
-            style="@style/IconBtnAccent"
+            style="@style/IconBtnChat"
             android:src="@drawable/ic_search" />
 
         <ImageView
+            android:id="@+id/btnChatFiles"
+            style="@style/IconBtnChat"
+            android:src="@drawable/ic_files"
+            android:contentDescription="@string/app_name"
+            android:visibility="gone" />
+
+        <ImageView
             android:id="@+id/btnChatMenu"
-            style="@style/IconBtnAccent"
+            style="@style/IconBtnChat"
             android:src="@drawable/ic_more" />
 
         <ImageView

@@ -15,7 +15,7 @@ import java.util.Map;
 public class Db extends SQLiteOpenHelper {
 
     private static final String NAME = "mail.db";
-    private static final int VERSION = 15;
+    private static final int VERSION = 16;
 
     private final Context appCtx;
 
@@ -49,11 +49,22 @@ public class Db extends SQLiteOpenHelper {
                 + " state INTEGER DEFAULT 0, width INTEGER DEFAULT 0, height INTEGER DEFAULT 0,"
                 + " enc INTEGER DEFAULT 0)");
         d.execSQL("CREATE TABLE crypto (thread_key TEXT PRIMARY KEY, key TEXT, peer_email TEXT,"
-                + " enabled INTEGER DEFAULT 1)");
+                + " enabled INTEGER DEFAULT 1, mb TEXT, me TEXT)");
     }
 
     @Override
     public void onUpgrade(SQLiteDatabase d, int oldV, int newV) {
+        if (oldV < 16) {
+            // Случайные метки-разделители шифрованного блока на каждый диалог.
+            try {
+                d.execSQL("ALTER TABLE crypto ADD COLUMN mb TEXT");
+            } catch (Exception ignored) {
+            }
+            try {
+                d.execSQL("ALTER TABLE crypto ADD COLUMN me TEXT");
+            } catch (Exception ignored) {
+            }
+        }
         if (oldV < 15) {
             // Шифрованные вложения: контейнер .bin, имя и тип внутри шифротекста.
             try {
@@ -74,7 +85,7 @@ public class Db extends SQLiteOpenHelper {
             }
             try {
                 d.execSQL("CREATE TABLE IF NOT EXISTS crypto (thread_key TEXT PRIMARY KEY, key TEXT,"
-                        + " peer_email TEXT, enabled INTEGER DEFAULT 1)");
+                        + " peer_email TEXT, enabled INTEGER DEFAULT 1, mb TEXT, me TEXT)");
             } catch (Exception ignored) {
             }
         }
@@ -871,14 +882,80 @@ public class Db extends SQLiteOpenHelper {
     public void setChatKey(String threadKey, String key, boolean enabled) {
         if (threadKey == null || threadKey.length() == 0 || key == null || key.length() == 0) return;
         ContentValues v = new ContentValues();
-        v.put("thread_key", threadKey);
         v.put("key", Crypto.encrypt(key));
         v.put("enabled", enabled ? 1 : 0);
         try {
-            getWritableDatabase().insertWithOnConflict("crypto", null, v,
-                    SQLiteDatabase.CONFLICT_REPLACE);
+            // UPDATE, а не REPLACE: REPLACE удаляет строку и вместе с ней
+            // случайные метки-разделители уже существующего диалога.
+            int rows = getWritableDatabase().update("crypto", v, "thread_key=?",
+                    new String[]{threadKey});
+            if (rows == 0) {
+                v.put("thread_key", threadKey);
+                getWritableDatabase().insertWithOnConflict("crypto", null, v,
+                        SQLiteDatabase.CONFLICT_IGNORE);
+            }
         } catch (Exception ignored) {
         }
+    }
+
+    /** Случайные метки блока {начало, конец} или null, если их ещё нет. */
+    public String[] chatMarkers(String threadKey) {
+        if (threadKey == null || threadKey.length() == 0) return null;
+        Cursor c = getReadableDatabase().rawQuery(
+                "SELECT mb, me FROM crypto WHERE thread_key=?", new String[]{threadKey});
+        try {
+            if (c.moveToFirst() && !c.isNull(0) && !c.isNull(1)) {
+                String mb = c.getString(0);
+                String me = c.getString(1);
+                if (mb.length() >= 12 && me.length() >= 12 && !mb.equals(me)) {
+                    return new String[]{mb, me};
+                }
+            }
+        } catch (Exception ignored) {
+        } finally {
+            c.close();
+        }
+        return null;
+    }
+
+    /** Сохраняет метки диалога (null очищает — диалог вернётся к старому формату). */
+    public boolean setChatMarkers(String threadKey, String mb, String me) {
+        if (threadKey == null || threadKey.length() == 0) return false;
+        ContentValues v = new ContentValues();
+        v.put("mb", mb);
+        v.put("me", me);
+        try {
+            return getWritableDatabase().update("crypto", v, "thread_key=?",
+                    new String[]{threadKey}) > 0;
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    /**
+     * Метки диалога, а если их нет — генерирует и сохраняет.
+     * Возвращает null, если ключа в диалоге нет (писать некуда).
+     */
+    public String[] ensureMarkers(String threadKey) {
+        String[] m = chatMarkers(threadKey);
+        if (m != null) return m;
+        String[] n = E2E.newMarkers();
+        return setChatMarkers(threadKey, n[0], n[1]) ? n : null;
+    }
+
+    /** Сколько всего вложений в диалоге. */
+    public int attachmentCount(String threadKey) {
+        if (threadKey == null || threadKey.length() == 0) return 0;
+        Cursor c = getReadableDatabase().rawQuery(
+                "SELECT COUNT(*) FROM attachments a JOIN messages m ON m.id=a.message_id"
+                        + " WHERE m.thread_key=?", new String[]{threadKey});
+        try {
+            if (c.moveToFirst()) return c.getInt(0);
+        } catch (Exception ignored) {
+        } finally {
+            c.close();
+        }
+        return 0;
     }
 
     public void setEncEnabled(String threadKey, boolean on) {

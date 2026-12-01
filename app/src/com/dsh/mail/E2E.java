@@ -13,6 +13,8 @@ import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import javax.crypto.Cipher;
 import javax.crypto.spec.GCMParameterSpec;
@@ -24,12 +26,22 @@ import javax.crypto.spec.SecretKeySpec;
  * Схема — AES-256-GCM на общем с собеседником ключе:
  *   * ключ 32 случайных байта (SecureRandom), хранится в привязке к чату;
  *   * на каждое письмо случайный IV 12 байт, тег 128 бит;
- *   * в письмо уходит base64(IV || ciphertext || tag) между маркерами.
+ *   * в письмо уходит base64url(IV || ciphertext || tag) между двумя
+ *     случайными метками-разделителями.
+ *
+ * Метки генерируются заново для каждого диалога (48 символов base64url,
+ * например {@code ~Xk3…9pQ~}) и запоминаются в базе у обоих собеседников.
+ * Поэтому в самом письме нет ни слова BEGIN, ни шаблонных строк — снаружи
+ * виден только поток случайных символов. Метки приходят вместе с ключом
+ * в ссылке-приглашении и QR-коде; в интерфейсе мессенджера они вырезаются.
+ *
  * Ключ передаётся собеседнику по QR-коду или ссылке-приглашению
- * devmail://invite?email=...&key=...
+ * devmail://invite?email=...&key=...&mb=...&me=...
  *
  * Это симметричная схема «как в Telegram secret chat»: пара ключей не нужна,
  * оба участника используют один и тот же ключ, который один из них сгенерировал.
+ * Совместимость: письма старых версий (3.20 и раньше) с фиксированными
+ * маркерами -----BEGIN/END DEVMAIL MESSAGE----- по-прежнему читаются.
  */
 public final class E2E {
 
@@ -37,6 +49,12 @@ public final class E2E {
     public static final String END = "-----END DEVMAIL MESSAGE-----";
     public static final String SCHEME = "devmail";
     public static final String HOST = "invite";
+
+    /** Длина случайной метки в символах base64url. */
+    public static final int MARKER_LEN = 48;
+    private static final int MARKER_BYTES = 36;
+    private static final Pattern MARKER_LINE =
+            Pattern.compile("(?m)^~([A-Za-z0-9_-]{12,64})~[ \\t]*$");
 
     private static final int KEY_LEN = 32;
     private static final int IV_LEN = 12;
@@ -50,6 +68,24 @@ public final class E2E {
         byte[] k = new byte[KEY_LEN];
         new SecureRandom().nextBytes(k);
         return base64(k);
+    }
+
+    /** Новая случайная метка-разделитель (48 символов base64url). */
+    public static String newMarker() {
+        while (true) {
+            byte[] r = new byte[MARKER_BYTES];
+            new SecureRandom().nextBytes(r);
+            String s = base64(r);
+            if (s.length() == MARKER_LEN) return s;
+        }
+    }
+
+    /** Пара согласованных меток — начало и конец блока. */
+    public static String[] newMarkers() {
+        String a = newMarker();
+        String b = newMarker();
+        while (b.equals(a)) b = newMarker();
+        return new String[]{a, b};
     }
 
     /** Сырые 32 байта ключа или null. */
@@ -79,8 +115,81 @@ public final class E2E {
                         | android.util.Base64.NO_PADDING);
     }
 
-    /** Шифрует текст и заворачивает в маркеры. null — если ключ/текст не годятся. */
-    public static String encryptBlock(String key, String plain) {
+    /** Найденный в тексте зашифрованный блок. */
+    public static final class Block {
+        public final String beginToken;
+        public final String endToken;
+        public final String payload;
+
+        Block(String beginToken, String endToken, String payload) {
+            this.beginToken = beginToken;
+            this.endToken = endToken;
+            this.payload = payload;
+        }
+    }
+
+    private static String line(String token) {
+        return "~" + token + "~";
+    }
+
+    /**
+     * Ищет зашифрованный блок: сначала по известным меткам диалога, потом по
+     * любой паре случайных меток (если собеседник сгенерировал их сам),
+     * в конце — по старым фиксированным маркерам 3.20 и раньше.
+     */
+    public static Block findBlock(String body, String mb, String me) {
+        if (body == null || body.length() == 0) return null;
+        String b = mb == null ? "" : mb.trim();
+        String e = me == null ? "" : me.trim();
+        if (b.length() >= 12 && e.length() >= 12) {
+            int from = body.indexOf(line(b));
+            if (from >= 0) {
+                int to = body.indexOf(line(e), from + b.length() + 2);
+                if (to > from) {
+                    return new Block(b, e,
+                            body.substring(from + b.length() + 2, to));
+                }
+            }
+        }
+        Matcher m = MARKER_LINE.matcher(body);
+        String first = null;
+        int firstEnd = -1;
+        while (m.find()) {
+            String tok = m.group(1);
+            if (first == null) {
+                first = tok;
+                firstEnd = m.end();
+                continue;
+            }
+            if (tok.equals(first)) continue;
+            return new Block(first, tok, body.substring(firstEnd, m.start()));
+        }
+        int from = body.indexOf(BEGIN);
+        if (from >= 0) {
+            int to = body.indexOf(END, from + BEGIN.length());
+            if (to > from) {
+                return new Block(null, null,
+                        body.substring(from + BEGIN.length(), to));
+            }
+        }
+        return null;
+    }
+
+    /** Есть ли в тексте зашифрованный блок (по любому из форматов). */
+    public static boolean looksEncrypted(String body) {
+        return findBlock(body, null, null) != null;
+    }
+
+    /** Убирает метки и фиксированные маркеры из текста для показа в интерфейсе. */
+    public static String stripBlocks(String text) {
+        if (text == null) return null;
+        String s = MARKER_LINE.matcher(text).replaceAll("");
+        s = s.replace(BEGIN, "").replace(END, "");
+        return s;
+    }
+
+    /** Шифрует текст и заворачивает в случайные метки диалога. */
+    public static String encryptBlock(String key, String plain, String mb, String me) {
         byte[] k = decodeKey(key);
         if (k == null || plain == null) return null;
         try {
@@ -93,35 +202,45 @@ public final class E2E {
             byte[] all = new byte[iv.length + ct.length];
             System.arraycopy(iv, 0, all, 0, iv.length);
             System.arraycopy(ct, 0, all, iv.length, ct.length);
-            return BEGIN + "\n" + base64(all) + "\n" + END;
+            String payload = base64(all);
+            String b = mb == null ? "" : mb.trim();
+            String e = me == null ? "" : me.trim();
+            if (b.length() < 12 || e.length() < 12) {
+                return BEGIN + "\n" + payload + "\n" + END;
+            }
+            StringBuilder sb = new StringBuilder(payload.length() + 128);
+            sb.append(line(b)).append('\n');
+            for (int i = 0; i < payload.length(); i += 64) {
+                sb.append(payload, i, Math.min(payload.length(), i + 64)).append('\n');
+            }
+            sb.append(line(e));
+            return sb.toString();
         } catch (Throwable t) {
             return null;
         }
     }
 
-    public static boolean looksEncrypted(String body) {
-        if (body == null) return false;
-        return body.indexOf(BEGIN) >= 0 && body.indexOf(END) > 0;
+    /** Шифрует старым форматом (для совместимости со старыми версиями). */
+    public static String encryptBlock(String key, String plain) {
+        return encryptBlock(key, plain, null, null);
     }
 
     /**
      * Достаёт из письма блок и расшифровывает. null — ключ не тот, блок битый
      * или письмо не зашифровано.
      */
-    public static String decryptBlock(String key, String body) {
+    public static String decryptBlock(String key, String body, String mb, String me) {
         byte[] k = decodeKey(key);
         if (k == null || body == null) return null;
-        int from = body.indexOf(BEGIN);
-        int to = body.indexOf(END, from + 1);
-        if (from < 0 || to < 0) return null;
-        String payload = body.substring(from + BEGIN.length(), to);
-        payload = payload.replaceAll("\\s+", "");
+        Block bl = findBlock(body, mb, me);
+        if (bl == null) return null;
+        String payload = bl.payload.replaceAll("\\s+", "");
         if (payload.length() == 0) return null;
         try {
             byte[] all = android.util.Base64.decode(payload,
                     android.util.Base64.URL_SAFE | android.util.Base64.NO_WRAP
                             | android.util.Base64.NO_PADDING);
-            if (all == null || all.length <= IV_LEN) return null;
+            if (all == null || all.length <= IV_LEN + 16) return null;
             byte[] iv = new byte[IV_LEN];
             System.arraycopy(all, 0, iv, 0, IV_LEN);
             Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
@@ -134,15 +253,34 @@ public final class E2E {
         }
     }
 
-    /** Ссылка-приглашение: другой человек открывает её и получает наш ключ. */
+    /** Расшифровка с автоопределением формата (старый/новый, любые метки). */
+    public static String decryptBlock(String key, String body) {
+        return decryptBlock(key, body, null, null);
+    }
+
+    /** Ссылка-приглашение: другой человек открывает её и получает наш ключ и метки. */
+    public static String inviteUri(String email, String key, String mb, String me) {
+        StringBuilder sb = new StringBuilder(160);
+        sb.append(SCHEME).append("://").append(HOST)
+                .append("?email=").append(Uri.encode(email == null ? "" : email.trim()))
+                .append("&key=").append(key == null ? "" : key.trim());
+        String b = mb == null ? "" : mb.trim();
+        String e = me == null ? "" : me.trim();
+        if (b.length() >= 12 && e.length() >= 12) {
+            sb.append("&mb=").append(Uri.encode(b)).append("&me=").append(Uri.encode(e));
+        }
+        return sb.toString();
+    }
+
+    /** Ссылка без случайных меток (старый формат, для совместимости). */
     public static String inviteUri(String email, String key) {
-        return SCHEME + "://" + HOST + "?email=" + Uri.encode(email == null ? "" : email.trim())
-                + "&key=" + (key == null ? "" : key.trim());
+        return inviteUri(email, key, null, null);
     }
 
     /**
      * Разбирает ссылку-приглашение из любого текста (сообщение, буфер обмена,
-     * результат сканирования QR). Возвращает {email, key} или null.
+     * результат сканирования QR). Возвращает {email, key, mb, me} или null;
+     * mb/me равны null, если приглашение старое (без случайных меток).
      */
     public static String[] parseInvite(String raw) {
         if (raw == null) return null;
@@ -158,6 +296,8 @@ public final class E2E {
         if (end >= 0) query = query.substring(0, end);
         String email = null;
         String key = null;
+        String mb = null;
+        String me = null;
         for (String part : query.split("&")) {
             int eq = part.indexOf('=');
             if (eq <= 0) continue;
@@ -165,10 +305,18 @@ public final class E2E {
             String v = Uri.decode(part.substring(eq + 1).trim());
             if ("email".equals(n)) email = v == null ? null : v.trim();
             else if ("key".equals(n)) key = v == null ? null : v.trim();
+            else if ("mb".equals(n)) mb = v == null ? null : v.trim();
+            else if ("me".equals(n)) me = v == null ? null : v.trim();
         }
         if (email == null || email.indexOf('@') <= 0) return null;
         if (!validKey(key)) return null;
-        return new String[]{email, key};
+        if (mb != null && (mb.length() < 12 || mb.length() > 64)) mb = null;
+        if (me != null && (me.length() < 12 || me.length() > 64)) me = null;
+        if (mb == null || me == null || mb.equals(me)) {
+            mb = null;
+            me = null;
+        }
+        return new String[]{email, key, mb, me};
     }
 
     /** QR-код со ссылкой-приглашением (чёрное на белом, чтобы читалось любым сканером). */

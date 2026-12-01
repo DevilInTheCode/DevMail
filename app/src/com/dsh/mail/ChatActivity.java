@@ -60,6 +60,7 @@ public class ChatActivity extends Activity {
     private static final int REQ_BG_EDIT = 27;
     private static final int REQ_MIC = 30;
     private static final int REQ_SCAN = 33;
+    private static final int REQ_STORAGE = 34;
 
     private Db db;
     private String threadKey;
@@ -78,6 +79,8 @@ public class ChatActivity extends Activity {
     private long voiceStart;
     private AlertDialog voiceDialog;
     private AlertDialog encDialog;
+    /** Что выполнить после выдачи разрешения на запись в память (Android 8–9). */
+    private Runnable pendingStorageAction;
     private Runnable voiceTicker;
     private LinearLayout attachBox;
     private File cameraFile;
@@ -161,6 +164,7 @@ public class ChatActivity extends Activity {
         ((TextView) findViewById(R.id.peerEmail)).setText(peerEmail);
         findViewById(R.id.btnBack).setOnClickListener(v -> finish());
         findViewById(R.id.btnChatMenu).setOnClickListener(v -> showChatMenu());
+        findViewById(R.id.btnChatFiles).setOnClickListener(v -> showFilesMenu());
 
         debugChat = Db.DEBUG_THREAD.equals(threadKey);
         if (debugChat) {
@@ -168,6 +172,7 @@ public class ChatActivity extends Activity {
             findViewById(R.id.replyBar).setVisibility(View.GONE);
             findViewById(R.id.btnChatMenu).setVisibility(View.GONE);
             findViewById(R.id.btnChatSearch).setVisibility(View.GONE);
+            findViewById(R.id.btnChatFiles).setVisibility(View.GONE);
             peerNameView.setText(L.t("Журнал отладки"));
             ((TextView) findViewById(R.id.peerEmail)).setText(L.t("ошибки синхронизации и подключения"));
             View copyAll = findViewById(R.id.btnCopyAll);
@@ -433,6 +438,9 @@ public class ChatActivity extends Activity {
         if (k != null) return k;
         k = E2E.newKey();
         db.setChatKey(threadKey, k, true);
+        // Случайные метки-разделители для этого диалога: уйдут собеседнику
+        // вместе с ключом в QR-коде и ссылке-приглашении.
+        db.ensureMarkers(threadKey);
         Toast.makeText(this, L.t("Ключ создан — передайте его собеседнику"), Toast.LENGTH_LONG).show();
         applyEncUi();
         return k;
@@ -520,10 +528,15 @@ public class ChatActivity extends Activity {
             return;
         }
         String key = ensureKey();
+        String[] mk = db.ensureMarkers(threadKey);
         Intent i = new Intent(this, QrActivity.class);
         i.putExtra("email", email);
         i.putExtra("key", key);
         i.putExtra("name", peerName);
+        if (mk != null) {
+            i.putExtra("mb", mk[0]);
+            i.putExtra("me", mk[1]);
+        }
         startActivity(i);
     }
 
@@ -534,7 +547,9 @@ public class ChatActivity extends Activity {
             return;
         }
         String key = ensureKey();
-        String link = E2E.inviteUri(email, key);
+        String[] mk = db.ensureMarkers(threadKey);
+        String link = mk == null ? E2E.inviteUri(email, key)
+                : E2E.inviteUri(email, key, mk[0], mk[1]);
         Intent send = new Intent(Intent.ACTION_SEND);
         send.setType("text/plain");
         send.putExtra(Intent.EXTRA_SUBJECT, L.t("Ключ шифрования DevMail"));
@@ -588,6 +603,7 @@ public class ChatActivity extends Activity {
         String thk = accountId + "|" + peer;
         if (thk.equals(threadKey) || peer.equals(peerEmail.toLowerCase(Locale.ROOT))) {
             db.setChatKey(threadKey, key, true);
+            applyInviteMarkers(threadKey, inv);
             db.setAccepted(threadKey, true);
             AttachStore.repairNames(this, db, threadKey, key);
             db.retryDecrypt(threadKey, key);
@@ -605,6 +621,7 @@ public class ChatActivity extends Activity {
         }
         String other = accId + "|" + peer;
         db.setChatKey(other, key, true);
+        applyInviteMarkers(other, inv);
         db.setAccepted(other, true);
         Intent i = new Intent(this, ChatActivity.class);
         i.putExtra("thread", other);
@@ -998,6 +1015,7 @@ public class ChatActivity extends Activity {
         adapter.setHighlight(0);
         adapter.setReadMark(readMark);
         adapter.setMessages(msgs, map, newMark);
+        updateFilesButton();
         list.post(new Runnable() {
             @Override
             public void run() {
@@ -1425,6 +1443,237 @@ public class ChatActivity extends Activity {
         }
     }
 
+    /** Метки из ссылки-приглашения; старое приглашение без них — диалог в старом формате. */
+    private void applyInviteMarkers(String thk, String[] inv) {
+        if (inv != null && inv.length > 3 && inv[2] != null && inv[3] != null) {
+            db.setChatMarkers(thk, inv[2], inv[3]);
+        } else {
+            db.setChatMarkers(thk, null, null);
+        }
+    }
+
+    // ---------- файлы диалога: сохранить в Downloads и поделиться ----------
+
+    /** Кнопка «файлы» в шапке видна только там, где есть вложения. */
+    private void updateFilesButton() {
+        View v = findViewById(R.id.btnChatFiles);
+        if (v == null) return;
+        if (debugChat) {
+            v.setVisibility(View.GONE);
+            return;
+        }
+        v.setVisibility(db.attachmentCount(threadKey) > 0 ? View.VISIBLE : View.GONE);
+    }
+
+    private void showFilesMenu() {
+        final List<MailMessage> msgs = db.thread(threadKey);
+        final List<MailMessage> owners = new ArrayList<MailMessage>();
+        final List<AttachmentInfo> files = new ArrayList<AttachmentInfo>();
+        for (MailMessage m : msgs) {
+            if (!m.hasAttach) continue;
+            List<AttachmentInfo> list = db.attachments(m.id);
+            if (list == null) continue;
+            for (AttachmentInfo a : list) {
+                owners.add(m);
+                files.add(a);
+            }
+        }
+        if (files.isEmpty()) {
+            Toast.makeText(this, L.t("В этом чате нет файлов"), Toast.LENGTH_SHORT).show();
+            updateFilesButton();
+            return;
+        }
+        String[] items = new String[files.size() + 2];
+        items[0] = L.t("💾  Сохранить все файлы");
+        items[1] = L.t("↗  Поделиться всеми файлами");
+        for (int i = 0; i < files.size(); i++) {
+            AttachmentInfo a = files.get(i);
+            StringBuilder sb = new StringBuilder();
+            sb.append(a.downloaded() ? "📎 " : "⬇ ").append(a.name);
+            if (a.size > 0) sb.append(" · ").append(a.prettySize());
+            items[i + 2] = sb.toString();
+        }
+        new AlertDialog.Builder(this)
+                .setTitle(L.t("Файлы диалога") + " · " + files.size())
+                .setItems(items, (d, w) -> {
+                    if (w == 0) saveAllFiles(owners, files);
+                    else if (w == 1) shareAllFiles(owners, files);
+                    else showFileActions(owners.get(w - 2), files.get(w - 2));
+                })
+                .setNegativeButton(L.t("Закрыть"), null)
+                .show();
+    }
+
+    private void showFileActions(final MailMessage msg, final AttachmentInfo a) {
+        final String[] items = {L.t("Открыть"), L.t("Сохранить на устройстве"),
+                L.t("Поделиться")};
+        new AlertDialog.Builder(this)
+                .setTitle(a.name)
+                .setItems(items, (d, w) -> {
+                    if (w == 0) onAttachmentTap(msg, a);
+                    else if (w == 1) saveOneFile(msg, a);
+                    else shareOneFile(msg, a);
+                })
+                .setNegativeButton(L.t("Отмена"), null)
+                .show();
+    }
+
+    /** Разрешение на запись в память нужно только на Android 8–9. */
+    private void ensureStorage(final Runnable action) {
+        if (!DownloadSaver.needsStoragePermission()
+                || checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                        == PackageManager.PERMISSION_GRANTED) {
+            action.run();
+            return;
+        }
+        pendingStorageAction = action;
+        requestPermissions(new String[]{Manifest.permission.WRITE_EXTERNAL_STORAGE}, REQ_STORAGE);
+    }
+
+    /** Файл на диске: при необходимости догружаем и расшифровываем. */
+    private File fileOnDisk(MailMessage msg, AttachmentInfo a) throws Exception {
+        if (a.path != null) {
+            File have = new File(a.path);
+            if (have.isFile() && have.length() > 0) return have;
+        }
+        AttachStore.fetch(this, db, msg, a);
+        if (a.path == null || !new File(a.path).isFile()) {
+            throw new Exception(L.t("файл не найден"));
+        }
+        return new File(a.path);
+    }
+
+    private void saveAllFiles(final List<MailMessage> owners, final List<AttachmentInfo> files) {
+        ensureStorage(() -> {
+            Toast.makeText(this, L.t("Сохраняю файлы…"), Toast.LENGTH_SHORT).show();
+            new Thread(() -> {
+                int ok = 0;
+                String lastErr = null;
+                for (int i = 0; i < files.size(); i++) {
+                    try {
+                        File f = fileOnDisk(owners.get(i), files.get(i));
+                        DownloadSaver.save(ChatActivity.this, peerEmail, f, files.get(i).name);
+                        ok++;
+                    } catch (Exception e) {
+                        lastErr = e.getMessage();
+                    }
+                }
+                final int done = ok;
+                final String err = lastErr;
+                ui.post(() -> {
+                    if (done > 0) {
+                        Toast.makeText(ChatActivity.this, L.t("Сохранено файлов: ") + done
+                                + "\n" + DownloadSaver.displayFolder(peerEmail) + "/",
+                                Toast.LENGTH_LONG).show();
+                    } else {
+                        Toast.makeText(ChatActivity.this, L.t("Не удалось сохранить: ")
+                                + (err == null ? "" : err), Toast.LENGTH_LONG).show();
+                    }
+                    load();
+                });
+            }).start();
+        });
+    }
+
+    private void saveOneFile(final MailMessage msg, final AttachmentInfo a) {
+        ensureStorage(() -> new Thread(() -> {
+            String path = null;
+            String err = null;
+            try {
+                File f = fileOnDisk(msg, a);
+                path = DownloadSaver.save(ChatActivity.this, peerEmail, f, a.name);
+            } catch (Exception e) {
+                err = e.getMessage();
+            }
+            final String okPath = path;
+            final String bad = err;
+            ui.post(() -> {
+                load();
+                if (okPath != null) {
+                    Toast.makeText(ChatActivity.this, L.t("Сохранено в ") + okPath,
+                            Toast.LENGTH_LONG).show();
+                } else {
+                    Toast.makeText(ChatActivity.this, L.t("Не удалось сохранить: ")
+                            + (bad == null ? "" : bad), Toast.LENGTH_LONG).show();
+                }
+            });
+        }).start());
+    }
+
+    private void shareAllFiles(final List<MailMessage> owners, final List<AttachmentInfo> files) {
+        Toast.makeText(this, L.t("Готовлю файлы…"), Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            final ArrayList<Uri> uris = new ArrayList<Uri>();
+            String lastErr = null;
+            for (int i = 0; i < files.size(); i++) {
+                try {
+                    File f = fileOnDisk(owners.get(i), files.get(i));
+                    uris.add(uriFor(f));
+                } catch (Exception e) {
+                    lastErr = e.getMessage();
+                }
+            }
+            final String err = lastErr;
+            ui.post(() -> {
+                load();
+                if (uris.isEmpty()) {
+                    Toast.makeText(ChatActivity.this, L.t("Не удалось подготовить файлы: ")
+                            + (err == null ? "" : err), Toast.LENGTH_LONG).show();
+                    return;
+                }
+                Intent send;
+                if (uris.size() == 1) {
+                    send = new Intent(Intent.ACTION_SEND);
+                    send.putExtra(Intent.EXTRA_STREAM, uris.get(0));
+                } else {
+                    send = new Intent(Intent.ACTION_SEND_MULTIPLE);
+                    send.putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris);
+                }
+                send.setType("*/*");
+                send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                try {
+                    startActivity(Intent.createChooser(send, L.t("Поделиться файлами")));
+                } catch (Exception e) {
+                    Toast.makeText(ChatActivity.this, L.t("Нет приложения для отправки"),
+                            Toast.LENGTH_SHORT).show();
+                }
+            });
+        }).start();
+    }
+
+    private void shareOneFile(final MailMessage msg, final AttachmentInfo a) {
+        Toast.makeText(this, L.t("Готовлю файл…"), Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            Uri uri = null;
+            String err = null;
+            try {
+                uri = uriFor(fileOnDisk(msg, a));
+            } catch (Exception e) {
+                err = e.getMessage();
+            }
+            final Uri u = uri;
+            final String bad = err;
+            ui.post(() -> {
+                load();
+                if (u == null) {
+                    Toast.makeText(ChatActivity.this, L.t("Не удалось подготовить файлы: ")
+                            + (bad == null ? "" : bad), Toast.LENGTH_LONG).show();
+                    return;
+                }
+                Intent send = new Intent(Intent.ACTION_SEND);
+                send.setType("*/*");
+                send.putExtra(Intent.EXTRA_STREAM, u);
+                send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                try {
+                    startActivity(Intent.createChooser(send, L.t("Поделиться файлом")));
+                } catch (Exception e) {
+                    Toast.makeText(ChatActivity.this, L.t("Нет приложения для отправки"),
+                            Toast.LENGTH_SHORT).show();
+                }
+            });
+        }).start();
+    }
+
     private void showAttachMenu() {
         final String[] items = {L.t("🖼  Изображение из галереи"), L.t("📷  Снимок с камеры"),
                 L.t("📄  Файл"), L.t("🎤  Голосовое сообщение")};
@@ -1602,6 +1851,16 @@ public class ChatActivity extends Activity {
     @Override
     public void onRequestPermissionsResult(int req, String[] perms, int[] res) {
         super.onRequestPermissionsResult(req, perms, res);
+        if (req == REQ_STORAGE) {
+            Runnable r = pendingStorageAction;
+            pendingStorageAction = null;
+            if (res.length > 0 && res[0] == PackageManager.PERMISSION_GRANTED) {
+                if (r != null) r.run();
+            } else {
+                Toast.makeText(this, L.t("Нет разрешения на запись в память"),
+                        Toast.LENGTH_SHORT).show();
+            }
+        }
         if (req == REQ_MIC) {
             if (res.length > 0 && res[0] == PackageManager.PERMISSION_GRANTED) {
                 showVoiceDialog();
