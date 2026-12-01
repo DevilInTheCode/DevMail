@@ -1,0 +1,98 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:background="?attr/c_bg">
+
+    <LinearLayout style="@style/Header">
+
+        <ImageView
+            android:id="@+id/btnCancel"
+            style="@style/IconBtnPlain"
+            android:src="@drawable/ic_back" />
+
+        <TextView
+            style="@style/HeaderTitle"
+            android:text="@string/list_bg_editor" />
+
+        <TextView
+            android:id="@+id/btnApply"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:paddingLeft="14dp"
+            android:paddingRight="14dp"
+            android:paddingTop="9dp"
+            android:paddingBottom="9dp"
+            android:background="@drawable/btn_accent"
+            android:text="@string/apply"
+            android:textSize="14sp"
+            android:textStyle="bold"
+            android:textColor="?attr/c_on_accent" />
+    </LinearLayout>
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="?attr/c_divider" />
+
+    <com.dsh.mail.CropView
+        android:id="@+id/cropView"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:background="?attr/c_bar"
+        android:paddingLeft="16dp"
+        android:paddingRight="16dp"
+        android:paddingTop="8dp"
+        android:paddingBottom="12dp">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center_vertical">
+
+            <TextView
+                android:id="@+id/btnRotate"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:paddingTop="8dp"
+                android:paddingBottom="8dp"
+                android:paddingRight="12dp"
+                android:text="@string/rotate"
+                android:textSize="14sp"
+                android:textColor="?attr/c_accent" />
+
+            <TextView
+                android:id="@+id/lblDark"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:gravity="end"
+                android:text="Затемнение: 0%"
+                android:textSize="13sp"
+                android:textColor="?attr/c_text2" />
+        </LinearLayout>
+
+        <SeekBar
+            android:id="@+id/seekDark"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:max="60" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:paddingTop="4dp"
+            android:text="@string/crop_hint"
+            android:textSize="11sp"
+            android:textColor="?attr/c_text2" />
+    </LinearLayout>
+</LinearLayout>

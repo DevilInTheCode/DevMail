@@ -137,12 +137,12 @@ public class MsgAdapter extends BaseAdapter {
     }
 
     public void setMessages(List<MailMessage> list, Map<Long, List<AttachmentInfo>> attachments) {
-        setMessages(list, attachments, 0);
+        setMessages(list, attachments, -1);
     }
 
     /**
      * @param newMark id последнего просмотренного письма: перед первым более новым
-     *                входящим вставляется разделитель «Новые сообщения».
+     *                входящим вставляется разделитель «Непрочитанные». -1 — не вставлять.
      */
     public void setMessages(List<MailMessage> list, Map<Long, List<AttachmentInfo>> attachments, long newMark) {
         rows.clear();
@@ -158,10 +158,10 @@ public class MsgAdapter extends BaseAdapter {
                 rows.add(r);
                 lastDay = m.date;
             }
-            if (!marked && newMark > 0 && !m.outgoing && m.id > newMark) {
+            if (!marked && newMark >= 0 && !m.outgoing && m.id > newMark) {
                 Row nr = new Row();
                 nr.type = T_NEW;
-                nr.label = L.t("Новые сообщения");
+                nr.label = L.t("Непрочитанные");
                 rows.add(nr);
                 marked = true;
             }
@@ -209,6 +209,17 @@ public class MsgAdapter extends BaseAdapter {
             if (rows.get(i).type == T_NEW) return i;
         }
         return -1;
+    }
+
+    /** id первого непрочитанного входящего письма после отметки mark (0 — нет). */
+    public long firstUnreadId(long mark) {
+        long best = 0;
+        for (int i = 0; i < rows.size(); i++) {
+            Row r = rows.get(i);
+            if (r.msg == null || r.msg.outgoing) continue;
+            if (r.msg.id > mark && (best == 0 || r.msg.id < best)) best = r.msg.id;
+        }
+        return best;
     }
 
     public int positionOfMessage(long id) {

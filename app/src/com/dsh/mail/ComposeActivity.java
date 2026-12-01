@@ -5,8 +5,13 @@ import android.content.Intent;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.text.TextUtils;
+import android.view.Gravity;
+import android.view.View;
 import android.widget.ArrayAdapter;
 import android.widget.EditText;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
 import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -14,6 +19,7 @@ import android.widget.Toast;
 import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 public class ComposeActivity extends Activity {
 
@@ -26,6 +32,7 @@ public class ComposeActivity extends Activity {
     private EditText subject;
     private EditText body;
     private TextView attachName;
+    private LinearLayout attachBox;
     private final List<File> pendingAttach = new ArrayList<File>();
     private final Handler ui = new Handler(Looper.getMainLooper());
 
@@ -48,6 +55,7 @@ public class ComposeActivity extends Activity {
         subject = (EditText) findViewById(R.id.subject);
         body = (EditText) findViewById(R.id.body);
         attachName = (TextView) findViewById(R.id.attachName);
+        attachBox = (LinearLayout) findViewById(R.id.attachBox);
 
         List<String> labels = new ArrayList<String>();
         for (Account a : accounts) labels.add(a.email);
@@ -116,18 +124,63 @@ public class ComposeActivity extends Activity {
         showAttachNames();
     }
 
+    /** Список прикреплённых файлов: имя, размер и крестик для удаления. */
     private void showAttachNames() {
-        if (attachName == null) return;
+        if (attachName == null || attachBox == null) return;
+        attachBox.removeAllViews();
         if (pendingAttach.isEmpty()) {
+            attachBox.setVisibility(View.GONE);
             attachName.setText("");
             return;
         }
-        StringBuilder sb = new StringBuilder("📎 ");
+        long total = 0;
         for (int i = 0; i < pendingAttach.size(); i++) {
-            if (i > 0) sb.append(", ");
-            sb.append(pendingAttach.get(i).getName());
+            final File f = pendingAttach.get(i);
+            total += f.length();
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(0, Ui.dp(this, 3), 0, Ui.dp(this, 3));
+
+            TextView name = new TextView(this);
+            name.setText("\uD83D\uDCCE " + f.getName() + "  ·  " + fmtSize(f.length()));
+            name.setTextSize(13);
+            name.setTextColor(Ui.attr(this, R.attr.c_text));
+            name.setSingleLine(true);
+            name.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+            name.setLayoutParams(new LinearLayout.LayoutParams(0,
+                    LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+            ImageView del = new ImageView(this);
+            del.setImageResource(R.drawable.ic_close);
+            del.setColorFilter(Ui.attr(this, R.attr.c_danger));
+            del.setPadding(Ui.dp(this, 8), Ui.dp(this, 4), Ui.dp(this, 2), Ui.dp(this, 4));
+            del.setLayoutParams(new LinearLayout.LayoutParams(Ui.dp(this, 30), Ui.dp(this, 30)));
+            del.setOnClickListener(v -> {
+                pendingAttach.remove(f);
+                if (!f.getAbsolutePath().startsWith(getCacheDir().getAbsolutePath())) {
+                    // Файл выбран из общего хранилища — оригинал не трогаем.
+                } else {
+                    //noinspection ResultOfMethodCallIgnored
+                    f.delete();
+                }
+                showAttachNames();
+            });
+
+            row.addView(name);
+            row.addView(del);
+            attachBox.addView(row);
         }
-        attachName.setText(sb.toString());
+        attachBox.setVisibility(View.VISIBLE);
+        attachName.setText(L.t("Прикреплено: ") + pendingAttach.size() + "  ·  " + fmtSize(total));
+    }
+
+    private String fmtSize(long bytes) {
+        if (bytes < 1024) return bytes + " Б";
+        double kb = bytes / 1024.0;
+        if (kb < 1024) return String.format(Locale.US, "%.0f КБ", kb);
+        double mb = kb / 1024.0;
+        return String.format(Locale.US, "%.1f МБ", mb).replace('.', ',');
     }
 
     private void send() {

@@ -80,34 +80,51 @@
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:orientation="horizontal"
-        android:gravity="center_vertical"
+        android:orientation="vertical"
         android:background="?attr/c_bar"
-        android:paddingLeft="16dp"
-        android:paddingRight="16dp"
-        android:paddingTop="10dp"
-        android:paddingBottom="10dp">
+        android:paddingLeft="12dp"
+        android:paddingRight="12dp"
+        android:paddingTop="2dp"
+        android:paddingBottom="2dp">
 
-        <TextView
-            android:id="@+id/btnAttach"
-            android:layout_width="wrap_content"
+        <LinearLayout
+            android:id="@+id/attachBox"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="Прикрепить"
+            android:orientation="vertical"
+            android:paddingTop="6dp"
+            android:visibility="gone" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center_vertical"
+            android:paddingTop="6dp"
+            android:paddingBottom="8dp">
+
+            <TextView
+                android:id="@+id/btnAttach"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Прикрепить"
                 android:drawableStart="@drawable/ic_attach"
                 android:drawablePadding="6dp"
                 android:drawableTint="?attr/c_on_accent"
-            android:textSize="14sp"
-            android:textColor="?attr/c_accent" />
+                android:textSize="14sp"
+                android:textColor="?attr/c_accent" />
 
-        <TextView
-            android:id="@+id/attachName"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:layout_marginLeft="10dp"
-            android:singleLine="true"
-            android:ellipsize="middle"
-            android:textSize="12sp"
-            android:textColor="?attr/c_text2" />
+            <TextView
+                android:id="@+id/attachName"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:layout_marginLeft="10dp"
+                android:gravity="end"
+                android:singleLine="true"
+                android:ellipsize="end"
+                android:textSize="12sp"
+                android:textColor="?attr/c_text2" />
+        </LinearLayout>
     </LinearLayout>
 </LinearLayout>

@@ -3,6 +3,7 @@ package com.dsh.mail;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.text.Spannable;
 import android.text.SpannableStringBuilder;
 import android.text.style.BackgroundColorSpan;
@@ -95,11 +96,20 @@ public class ChatAdapter extends BaseAdapter {
         content.setAlpha(1f);
         View swipeLayer = v.findViewById(R.id.swipeLayer);
         if (swipeLayer != null) swipeLayer.setVisibility(View.INVISIBLE);
-        content.setBackgroundResource(selected.contains(it.threadKey)
-                ? R.drawable.row_chat_sel : R.drawable.row_chat);
-        android.graphics.drawable.Drawable cardBg = content.getBackground();
-        if (cardBg != null) {
-            cardBg.mutate().setAlpha(Math.round(rowAlpha * 255f));
+        boolean sel = selected.contains(it.threadKey);
+        if (rowAlpha < 0.999f) {
+            // Прозрачность задаём собственным фоном (RippleDrawable не гарантирует
+            // применение alpha к заливке), текст поверх остаётся полностью видимым.
+            GradientDrawable gd = new GradientDrawable();
+            int base = Ui.attr(ctx, sel ? R.attr.c_chip : R.attr.c_bar);
+            int alpha = Math.round(rowAlpha * 255f);
+            gd.setColor((base & 0x00FFFFFF) | (alpha << 24));
+            gd.setCornerRadius(Ui.dp(ctx, 18));
+            gd.setStroke(Ui.dp(ctx, sel ? 2 : 1),
+                    Ui.attr(ctx, sel ? R.attr.c_accent : R.attr.c_divider));
+            content.setBackground(gd);
+        } else {
+            content.setBackgroundResource(sel ? R.drawable.row_chat_sel : R.drawable.row_chat);
         }
 
         TextView avatar = (TextView) v.findViewById(R.id.avatar);

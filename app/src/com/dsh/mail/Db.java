@@ -852,6 +852,18 @@ public class Db extends SQLiteOpenHelper {
         return 0;
     }
 
+    /** id самого первого входящего письма в чате (0 — если входящих нет). */
+    public long firstIncomingId(String key) {
+        Cursor c = getReadableDatabase().rawQuery(
+                "SELECT MIN(id) FROM messages WHERE thread_key=? AND outgoing=0", new String[]{key});
+        try {
+            if (c.moveToFirst() && !c.isNull(0)) return c.getLong(0);
+        } finally {
+            c.close();
+        }
+        return 0;
+    }
+
     public Map<String, String> chatNames() {
         Map<String, String> map = new HashMap<String, String>();
         try {

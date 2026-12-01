@@ -17,4 +17,8 @@
     <string name="new_contact">Новый контакт</string>
     <string name="accept_contact">Принять контакт</string>
     <string name="block_contact">Заблокировать</string>
+    <string name="list_bg_editor">Фон списка</string>
+    <string name="apply">Применить</string>
+    <string name="rotate">Повернуть</string>
+    <string name="crop_hint">Тяните за углы, чтобы обрезать. Затем можно повернуть, затемнить и применить.</string>
 </resources>

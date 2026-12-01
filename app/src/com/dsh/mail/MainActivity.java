@@ -594,7 +594,8 @@ public class MainActivity extends Activity {
         return getSharedPreferences("devmail", MODE_PRIVATE);
     }
 
-    private static final int REQ_LIST_BG = 31;
+    private static final int REQ_PICK_BG = 31;
+    private static final int REQ_EDIT_BG = 32;
 
     private File listBgFile() {
         return new File(getFilesDir(), "list_bg.jpg");
@@ -625,7 +626,7 @@ public class MainActivity extends Activity {
         i.addCategory(Intent.CATEGORY_OPENABLE);
         i.setType("image/*");
         try {
-            startActivityForResult(Intent.createChooser(i, L.t("Фон списка")), REQ_LIST_BG);
+            startActivityForResult(Intent.createChooser(i, L.t("Фон списка")), REQ_PICK_BG);
         } catch (Exception e) {
             Toast.makeText(this, L.t("Нет приложения галереи"), Toast.LENGTH_SHORT).show();
         }
@@ -634,50 +635,23 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int req, int res, Intent data) {
         super.onActivityResult(req, res, data);
-        if (req != REQ_LIST_BG) return;
-        if (res == RESULT_OK && data != null && data.getData() != null) {
-            saveListBg(data.getData());
+        if (req == REQ_PICK_BG) {
+            if (res == RESULT_OK && data != null && data.getData() != null) {
+                Intent ed = new Intent(this, BgEditorActivity.class);
+                ed.setData(data.getData());
+                startActivityForResult(ed, REQ_EDIT_BG);
+            }
+            return;
         }
-    }
-
-    private void saveListBg(final Uri uri) {
-        Toast.makeText(this, L.t("Готовим фон…"), Toast.LENGTH_SHORT).show();
-        new Thread(() -> {
-            try {
-                BitmapFactory.Options o = new BitmapFactory.Options();
-                o.inJustDecodeBounds = true;
-                InputStream probe = getContentResolver().openInputStream(uri);
-                BitmapFactory.decodeStream(probe, null, o);
-                probe.close();
-                if (o.outWidth <= 0 || o.outHeight <= 0) {
-                    throw new Exception(L.t("это не картинка"));
-                }
-                int sample = 1;
-                while (o.outWidth / (sample * 2) >= 1600 && o.outHeight / (sample * 2) >= 1600) {
-                    sample *= 2;
-                }
-                o.inJustDecodeBounds = false;
-                o.inSampleSize = sample;
-                InputStream in = getContentResolver().openInputStream(uri);
-                Bitmap bmp = BitmapFactory.decodeStream(in, null, o);
-                in.close();
-                if (bmp == null) throw new Exception(L.t("не удалось прочитать изображение"));
-                FileOutputStream out = new FileOutputStream(listBgFile());
-                bmp.compress(Bitmap.CompressFormat.JPEG, 90, out);
-                out.close();
-                bmp.recycle();
+        if (req == REQ_EDIT_BG) {
+            if (res == RESULT_OK) {
                 appPrefs().edit().putString("list_bg_image",
                         listBgFile().getAbsolutePath()).apply();
-                runOnUiThread(() -> {
-                    applyListStyle();
-                    Toast.makeText(this, L.t("Фон установлен"), Toast.LENGTH_SHORT).show();
-                });
-            } catch (final Exception e) {
-                runOnUiThread(() -> Toast.makeText(this,
-                        L.t("Не удалось поставить фон: ") + e.getMessage(),
-                        Toast.LENGTH_LONG).show());
+                applyListStyle();
+                Toast.makeText(this, L.t("Фон установлен"), Toast.LENGTH_SHORT).show();
             }
-        }).start();
+            return;
+        }
     }
 
     private void clearListBg() {

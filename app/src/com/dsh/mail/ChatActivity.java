@@ -248,8 +248,21 @@ public class ChatActivity extends Activity {
         String draft = drafts().getString(threadKey, "");
         if (draft.length() > 0) input.setText(draft);
 
-        if (!debugChat) newMark = db.lastSeenId(threadKey);
-        readMark = newMark;
+        newMark = -1;
+        long seen = 0;
+        if (!debugChat) {
+            seen = db.lastSeenId(threadKey);
+            newMark = seen;
+            // Чат ещё ни разу не открывали: все входящие считаются непрочитанными,
+            // значит разделитель ставим перед самым первым входящим письмом.
+            if (seen <= 0) {
+                long firstIn = db.firstIncomingId(threadKey);
+                newMark = firstIn > 0 ? firstIn - 1 : -1;
+            }
+        }
+        // Отметка прочтения остаётся 0 (а не «первое входящее - 1»), чтобы
+        // счётчик непрочитанных считал все входящие, включая самое первое.
+        readMark = seen;
         load();
         applyChatBg();
         setupContactBar();
@@ -880,6 +893,17 @@ public class ChatActivity extends Activity {
                 jumpTo(div, Ui.dp(this, 10));
                 updateScrollUi();
                 return;
+            }
+            // Разделитель могли уже убрать (данные перечитались) — всё равно ищем
+            // первое непрочитанное входящее по отметке прочтения.
+            long firstUnread = adapter.firstUnreadId(readMark);
+            if (firstUnread > 0) {
+                int pos = adapter.positionOfMessage(firstUnread);
+                if (pos >= 0) {
+                    jumpTo(pos, Ui.dp(this, 70));
+                    updateScrollUi();
+                    return;
+                }
             }
         }
         scrollToBottom();

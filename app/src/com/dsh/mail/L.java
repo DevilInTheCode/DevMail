@@ -32,6 +32,7 @@ public final class L {
 
     static {
         DICT.put("Новые сообщения", "New messages");
+        DICT.put("Непрочитанные", "Unread");
         DICT.put("Поиск по чатам и письмам", "Search chats and messages");
         DICT.put("Закрепить", "Pin");
         DICT.put("Открепить", "Unpin");
@@ -300,6 +301,12 @@ public final class L {
         DICT.put("Контакт принят", "Contact accepted");
         DICT.put("Контакт заблокирован", "Contact blocked");
         DICT.put("Фон списка", "Chat list background");
+        DICT.put("Применить", "Apply");
+        DICT.put("Повернуть", "Rotate");
+        DICT.put("Затемнение", "Darken");
+        DICT.put("Прикреплено: ", "Attached: ");
+        DICT.put("Тяните за углы, чтобы обрезать. Затем можно повернуть, затемнить и применить.",
+                "Drag the corners to crop. Then rotate, darken and apply.");
         DICT.put("Прозрачность плиток", "Tile transparency");
         DICT.put("Как в теме", "Follow theme");
         DICT.put("Графит", "Graphite");

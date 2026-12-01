@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
-    android:layout_height="42dp"
+    android:layout_height="40dp"
     android:paddingLeft="16dp"
     android:paddingRight="16dp">
 
@@ -9,7 +9,7 @@
         android:layout_width="match_parent"
         android:layout_height="1dp"
         android:layout_gravity="center_vertical"
-        android:alpha="0.55"
+        android:alpha="0.45"
         android:background="?attr/c_accent" />
 
     <TextView
@@ -17,13 +17,13 @@
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_gravity="center"
-        android:paddingLeft="12dp"
-        android:paddingRight="12dp"
-        android:paddingTop="2dp"
-        android:paddingBottom="2dp"
-        android:letterSpacing="0.02"
+        android:paddingLeft="14dp"
+        android:paddingRight="14dp"
+        android:paddingTop="4dp"
+        android:paddingBottom="4dp"
+        android:letterSpacing="0.03"
         android:textSize="12sp"
         android:textStyle="bold"
-        android:textColor="?attr/c_accent"
-        android:background="?attr/c_bg" />
+        android:textColor="?attr/c_on_accent"
+        android:background="@drawable/unread_pill" />
 </FrameLayout>
