@@ -59,6 +59,7 @@ public class ChatActivity extends Activity {
     private static final int REQ_AVATAR = 26;
     private static final int REQ_BG_EDIT = 27;
     private static final int REQ_MIC = 30;
+    private static final int REQ_SCAN = 33;
 
     private Db db;
     private String threadKey;
@@ -76,6 +77,7 @@ public class ChatActivity extends Activity {
     private boolean voiceRunning;
     private long voiceStart;
     private AlertDialog voiceDialog;
+    private AlertDialog encDialog;
     private Runnable voiceTicker;
     private LinearLayout attachBox;
     private File cameraFile;
@@ -307,6 +309,13 @@ public class ChatActivity extends Activity {
         load();
         applyChatBg();
         setupContactBar();
+        if (!debugChat) {
+            // Письма, пришедшие до обмена ключом, расшифровываем, как только ключ
+            // появился; заодно ставим замочек в шапке, если шифрование включено.
+            String ck = db.chatKey(threadKey);
+            if (ck != null && db.retryDecrypt(threadKey, ck) > 0) load();
+            applyEncUi();
+        }
     }
 
     /** Плашка «Новый контакт»: принять или заблокировать, как в Telegram. */
@@ -351,7 +360,8 @@ public class ChatActivity extends Activity {
                 L.t("Фон чата из галереи"),
                 L.t("Убрать фон"),
                 blocked ? L.t("Разблокировать") : L.t("Заблокировать"),
-                L.t("Экспорт переписки")};
+                L.t("Экспорт переписки"),
+                L.t("Шифрование") + (encOn() ? " 🔒" : "")};
         new AlertDialog.Builder(this)
                 .setTitle(peerName)
                 .setItems(items, (d, w) -> {
@@ -378,12 +388,228 @@ public class ChatActivity extends Activity {
                         } else {
                             confirmBlock();
                         }
-                    } else {
+                    } else if (w == 6) {
                         exportChat();
+                    } else {
+                        showEncMenu();
                     }
                 })
                 .setNegativeButton(L.t("Отмена"), null)
                 .show();
+    }
+
+    // ---------- сквозное шифрование ----------
+
+    /** Шифрование реально работает: ключ есть и тумблер включён. */
+    private boolean encOn() {
+        return !debugChat && db.chatKey(threadKey) != null && db.encEnabled(threadKey);
+    }
+
+    private void applyEncUi() {
+        applyPeerName();
+        try {
+            updateScrollUi();
+        } catch (Exception ignored) {
+        }
+    }
+
+    /** Моя почта, от имени которой уходит приглашение. */
+    private String myEmail() {
+        Account a = db.account(accountId);
+        if (a == null || a.email == null || a.email.trim().length() == 0) {
+            List<Account> all = db.accounts();
+            if (!all.isEmpty() && all.get(0).email != null) return all.get(0).email.trim();
+            return "";
+        }
+        return a.email.trim();
+    }
+
+    /** Существующий ключ чата или новый (сразу сохранённый и включённый). */
+    private String ensureKey() {
+        String k = db.chatKey(threadKey);
+        if (k != null) return k;
+        k = E2E.newKey();
+        db.setChatKey(threadKey, k, true);
+        Toast.makeText(this, L.t("Ключ создан — передайте его собеседнику"), Toast.LENGTH_LONG).show();
+        applyEncUi();
+        return k;
+    }
+
+    private void showEncMenu() {
+        final String key = db.chatKey(threadKey);
+        final boolean on = key != null && db.encEnabled(threadKey);
+        View v = getLayoutInflater().inflate(R.layout.dialog_enc, null);
+        final android.widget.Switch sw = (android.widget.Switch) v.findViewById(R.id.encSwitch);
+        sw.setText(L.t("Шифрование"));
+        sw.setChecked(on);
+        sw.setOnCheckedChangeListener((btn, checked) -> {
+            String k = db.chatKey(threadKey);
+            if (k == null) {
+                btn.setChecked(false);
+                Toast.makeText(this, L.t("Сначала обменяйтесь ключами: QR-код или ссылка"),
+                        Toast.LENGTH_LONG).show();
+                return;
+            }
+            db.setEncEnabled(threadKey, checked);
+            applyEncUi();
+            load();
+            Toast.makeText(this, L.t(checked ? "Шифрование включено" : "Шифрование выключено"),
+                    Toast.LENGTH_SHORT).show();
+        });
+
+        TextView status = (TextView) v.findViewById(R.id.encStatus);
+        if (key == null) {
+            status.setText(L.t("Ключ не настроен. Покажите свой QR-код или отправьте ссылку — собеседник получит ключ и сможет открыть диалог."));
+        } else if (on) {
+            status.setText(L.t("Шифрование включено: письма в этом чате уходят только в зашифрованном виде."));
+        } else {
+            status.setText(L.t("Ключ есть, шифрование выключено — письма уходят как обычные."));
+        }
+
+        TextView qr = (TextView) v.findViewById(R.id.encQr);
+        qr.setText(L.t("Показать мой QR-код"));
+        qr.setOnClickListener(x -> {
+            encDialog.dismiss();
+            showMyQr();
+        });
+
+        TextView share = (TextView) v.findViewById(R.id.encShare);
+        share.setText(L.t("Поделиться ссылкой"));
+        share.setOnClickListener(x -> {
+            encDialog.dismiss();
+            shareInvite();
+        });
+
+        TextView scan = (TextView) v.findViewById(R.id.encScan);
+        scan.setText(L.t("Сканировать QR-код"));
+        scan.setOnClickListener(x -> {
+            encDialog.dismiss();
+            startActivityForResult(new Intent(this, ScanActivity.class), REQ_SCAN);
+        });
+
+        TextView paste = (TextView) v.findViewById(R.id.encPaste);
+        paste.setText(L.t("Вставить из буфера"));
+        paste.setOnClickListener(x -> {
+            encDialog.dismiss();
+            pasteKey();
+        });
+
+        TextView reset = (TextView) v.findViewById(R.id.encReset);
+        reset.setText(L.t("Сбросить ключ"));
+        reset.setVisibility(key == null ? View.GONE : View.VISIBLE);
+        reset.setOnClickListener(x -> {
+            encDialog.dismiss();
+            confirmResetKey();
+        });
+
+        encDialog = new AlertDialog.Builder(this)
+                .setTitle(L.t("Шифрование"))
+                .setView(v)
+                .setNegativeButton(L.t("Закрыть"), null)
+                .create();
+        encDialog.show();
+    }
+
+    private void showMyQr() {
+        String email = myEmail();
+        if (email.length() == 0) {
+            Toast.makeText(this, L.t("Сначала добавьте аккаунт"), Toast.LENGTH_SHORT).show();
+            return;
+        }
+        String key = ensureKey();
+        Intent i = new Intent(this, QrActivity.class);
+        i.putExtra("email", email);
+        i.putExtra("key", key);
+        i.putExtra("name", peerName);
+        startActivity(i);
+    }
+
+    private void shareInvite() {
+        String email = myEmail();
+        if (email.length() == 0) {
+            Toast.makeText(this, L.t("Сначала добавьте аккаунт"), Toast.LENGTH_SHORT).show();
+            return;
+        }
+        String key = ensureKey();
+        String link = E2E.inviteUri(email, key);
+        Intent send = new Intent(Intent.ACTION_SEND);
+        send.setType("text/plain");
+        send.putExtra(Intent.EXTRA_SUBJECT, L.t("Ключ шифрования DevMail"));
+        send.putExtra(Intent.EXTRA_TEXT, L.t("Приглашение в зашифрованный диалог DevMail")
+                + "\n" + link);
+        try {
+            startActivity(Intent.createChooser(send, L.t("Отправить ссылку-приглашение")));
+        } catch (Exception e) {
+            Ui.copy(this, link);
+            Toast.makeText(this, L.t("Ссылка-приглашение скопирована"), Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void pasteKey() {
+        try {
+            ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+            if (cm == null || cm.getPrimaryClip() == null || cm.getPrimaryClip().getItemCount() == 0) {
+                Toast.makeText(this, L.t("В буфере нет ссылки-приглашения"), Toast.LENGTH_SHORT).show();
+                return;
+            }
+            String text = String.valueOf(cm.getPrimaryClip().getItemAt(0).coerceToText(this));
+            if (!applyInviteText(text)) {
+                Toast.makeText(this, L.t("В буфере нет ссылки-приглашения"), Toast.LENGTH_SHORT).show();
+            }
+        } catch (Exception e) {
+            Toast.makeText(this, L.t("В буфере нет ссылки-приглашения"), Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void confirmResetKey() {
+        new AlertDialog.Builder(this)
+                .setTitle(L.t("Сбросить ключ шифрования?"))
+                .setMessage(L.t("Старые зашифрованные письма без ключа не прочитать. Новый ключ придётся заново передать собеседнику."))
+                .setNegativeButton(L.t("Отмена"), null)
+                .setPositiveButton(L.t("Сбросить"), (d, w) -> {
+                    db.clearChatKey(threadKey);
+                    applyEncUi();
+                    load();
+                    Toast.makeText(this, L.t("Ключ сброшен"), Toast.LENGTH_SHORT).show();
+                })
+                .show();
+    }
+
+    /** Применяет текст ссылки-приглашения: сохраняет ключ и включает шифрование. */
+    private boolean applyInviteText(String raw) {
+        String[] inv = E2E.parseInvite(raw);
+        if (inv == null) return false;
+        final String email = inv[0];
+        final String key = inv[1];
+        String peer = email.trim().toLowerCase(Locale.ROOT);
+        String thk = accountId + "|" + peer;
+        if (thk.equals(threadKey) || peer.equals(peerEmail.toLowerCase(Locale.ROOT))) {
+            db.setChatKey(threadKey, key, true);
+            db.setAccepted(threadKey, true);
+            db.retryDecrypt(threadKey, key);
+            applyEncUi();
+            load();
+            Toast.makeText(this, L.t("Ключ принят — диалог зашифрован"), Toast.LENGTH_LONG).show();
+            return true;
+        }
+        // Приглашение от другого контакта: открываем отдельный зашифрованный чат.
+        long accId = accountId;
+        if (db.account(accId) == null) {
+            List<Account> all = db.accounts();
+            if (all.isEmpty()) return false;
+            accId = all.get(0).id;
+        }
+        String other = accId + "|" + peer;
+        db.setChatKey(other, key, true);
+        db.setAccepted(other, true);
+        Intent i = new Intent(this, ChatActivity.class);
+        i.putExtra("thread", other);
+        i.putExtra("name", email);
+        i.putExtra("email", email);
+        i.putExtra("account", accId);
+        startActivity(i);
+        Toast.makeText(this, L.t("Ключ принят — диалог зашифрован"), Toast.LENGTH_LONG).show();
+        return true;
     }
 
     /** Выгрузка переписки в .txt через системный выбор файла. */
@@ -464,7 +690,7 @@ public class ChatActivity extends Activity {
         String alias = db.chatName(threadKey);
         peerName = alias != null && alias.trim().length() > 0 ? alias
                 : (originalName == null || originalName.trim().length() == 0 ? peerEmail : originalName);
-        peerNameView.setText(peerName);
+        peerNameView.setText(peerName + (encOn() ? " 🔒" : ""));
         avatarView.setText(Ui.initials(peerName, peerEmail));
     }
 
@@ -1423,6 +1649,15 @@ public class ChatActivity extends Activity {
     @Override
     protected void onActivityResult(int req, int res, Intent data) {
         super.onActivityResult(req, res, data);
+        if (req == REQ_SCAN) {
+            if (res == RESULT_OK && data != null) {
+                String text = data.getStringExtra("uri");
+                if (text == null || !applyInviteText(text)) {
+                    Toast.makeText(this, L.t("Не удалось распознать код"), Toast.LENGTH_SHORT).show();
+                }
+            }
+            return;
+        }
         if (req == REQ_AVATAR) {
             if (res == RESULT_OK && data != null && data.getData() != null) {
                 boolean ok = Avatars.save(this, peerEmail, data.getData());
@@ -1799,6 +2034,10 @@ public class ChatActivity extends Activity {
         loc.quoteAuthor = qAuthor;
         loc.quoteText = qText;
         loc.state = MailMessage.ST_SENDING;
+        // Шифруется только тело (текст и цитата). Письмо из одних вложений
+        // уходит как обычное — и пузырь не должен выглядеть шифрованным.
+        boolean quoteHas = qText != null && qText.trim().length() > 0;
+        loc.enc = encOn() && (fText.length() > 0 || quoteHas);
         final long localId = db.insertMessage(loc);
         if (localId > 0 && !fAtts.isEmpty()) {
             // Сохраняем копии вложений локально: пузырь сразу показывает картинку

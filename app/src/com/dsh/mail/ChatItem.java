@@ -19,4 +19,6 @@ public class ChatItem {
     public int hlStart = -1;
     public int hlEnd = -1;
     public boolean muted;
+    /** У чата настроен ключ и включено шифрование. */
+    public boolean enc;
 }

@@ -126,7 +126,8 @@ public class ChatAdapter extends BaseAdapter {
         }
 
         TextView name = (TextView) v.findViewById(R.id.name);
-        name.setText((it.pinned ? "📌 " : "") + it.name + (it.muted ? "  🔕" : ""));
+        name.setText((it.pinned ? "📌 " : "") + it.name + (it.enc ? "  🔒" : "")
+                + (it.muted ? "  🔕" : ""));
 
         TextView time = (TextView) v.findViewById(R.id.time);
         time.setText(Ui.chatTime(it.date));

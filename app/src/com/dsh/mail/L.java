@@ -408,6 +408,62 @@ public final class L {
         DICT.put("Сообщение", "Message");
         DICT.put("Аккаунт", "Account");
         DICT.put("ЯЗЫК", "LANGUAGE");
+        // Сквозное шифрование
+        DICT.put("Шифрование", "Encryption");
+        DICT.put("Включить шифрование", "Turn encryption on");
+        DICT.put("Выключить шифрование", "Turn encryption off");
+        DICT.put("Шифрование включено", "Encryption on");
+        DICT.put("Шифрование выключено", "Encryption off");
+        DICT.put("Шифрование включено: письма в этом чате уходят только в зашифрованном виде.",
+                "Encryption is on: messages in this chat are sent encrypted only.");
+        DICT.put("Ключ есть, шифрование выключено — письма уходят как обычные.",
+                "A key exists but encryption is off — messages are sent as plain mail.");
+        DICT.put("Ключ не настроен. Покажите свой QR-код или отправьте ссылку — собеседник получит ключ и сможет открыть диалог.",
+                "No key yet. Show your QR code or send the invite link so your contact gets the key and opens the chat.");
+        DICT.put("Сначала обменяйтесь ключами: QR-код или ссылка",
+                "Exchange keys first: QR code or invite link");
+        DICT.put("Показать мой QR-код", "Show my QR code");
+        DICT.put("Поделиться ссылкой", "Share invite link");
+        DICT.put("Сканировать QR-код", "Scan QR code");
+        DICT.put("Вставить из буфера", "Paste from clipboard");
+        DICT.put("Сбросить ключ", "Reset key");
+        DICT.put("Сбросить ключ шифрования?", "Reset encryption key?");
+        DICT.put("Старые зашифрованные письма без ключа не прочитать. Новый ключ придётся заново передать собеседнику.",
+                "Old encrypted messages can't be read without the key. You will need to share the new key again.");
+        DICT.put("Ключ сброшен", "Key reset");
+        DICT.put("Ключ создан — передайте его собеседнику",
+                "Key created — pass it to your contact");
+        DICT.put("Ключ принят — диалог зашифрован", "Key accepted — chat is encrypted");
+        DICT.put("Мой QR-код", "My QR code");
+        DICT.put("Собеседник сканирует код в DevMail — и диалог с вами становится зашифрованным. Тот же ключ можно отправить ссылкой.",
+                "Your contact scans this code in DevMail and the chat becomes encrypted. The same key can be sent as a link.");
+        DICT.put("Не удалось построить QR-код", "Could not build the QR code");
+        DICT.put("Отправить ссылку", "Send link");
+        DICT.put("Скопировать ссылку", "Copy link");
+        DICT.put("Ссылка-приглашение скопирована", "Invite link copied");
+        DICT.put("Ссылка-приглашение не распознана", "Invite link not recognized");
+        DICT.put("Приглашение в зашифрованный диалог DevMail",
+                "Invite to an encrypted DevMail chat");
+        DICT.put("Ключ шифрования DevMail", "DevMail encryption key");
+        DICT.put("Отправить ссылку-приглашение", "Send invite link");
+        DICT.put("В буфере нет ссылки-приглашения", "No invite link in the clipboard");
+        DICT.put("Зашифрованное сообщение", "Encrypted message");
+        DICT.put("Наведите камеру на QR-код из DevMail", "Point the camera at a DevMail QR code");
+        DICT.put("Наведите камеру на QR-код", "Point the camera at a QR code");
+        DICT.put("Нет доступа к камере — можно выбрать картинку из галереи",
+                "No camera access — you can pick an image from the gallery");
+        DICT.put("Из галереи", "From gallery");
+        DICT.put("Отмена", "Cancel");
+        DICT.put("Не удалось распознать код", "Could not recognize the code");
+        DICT.put("Распознаю код…", "Recognizing the code…");
+        DICT.put("Не удалось открыть картинку", "Could not open the image");
+        DICT.put("Нет приложения для выбора картинки", "No app to pick an image");
+        DICT.put("Камера не найдена", "Camera not found");
+        DICT.put("Камера недоступна", "Camera unavailable");
+        DICT.put("Камера не поддерживает нужный режим", "Camera does not support the required mode");
+        DICT.put("Не удалось включить камеру", "Could not start the camera");
+        DICT.put("Закрыть", "Close");
+        DICT.put("Сначала добавьте аккаунт", "Add an account first");
     }
 
     public static void init(Context c) {

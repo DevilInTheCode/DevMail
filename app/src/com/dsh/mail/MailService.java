@@ -569,6 +569,25 @@ public final class MailService {
             }
         }
 
+        String msgThread = knownPeer ? a.id + "|" + peerEmail.toLowerCase(Locale.ROOT)
+                : a.id + (outgoing ? "|?out" : "|?in");
+        // Зашифрованное письмо: расшифровываем общим ключом чата. Если ключа ещё
+        // нет (не обменялись), сырой блок сохраняем — после обмена ключом
+        // письмо расшифруется само (Db.retryDecrypt).
+        boolean enc = false;
+        String encRaw = null;
+        if (E2E.looksEncrypted(body)) {
+            enc = true;
+            String key = db.chatKey(msgThread);
+            String decoded = key == null ? null : E2E.decryptBlock(key, body);
+            if (decoded != null && decoded.length() > 0) {
+                body = decoded;
+            } else {
+                encRaw = body;
+                body = "\uD83D\uDD12 " + L.t("Зашифрованное сообщение");
+            }
+        }
+
         String snippet = body.replace('\n', ' ').replace('\r', ' ').replaceAll("\\s+", " ");
         if (snippet.length() > 120) snippet = snippet.substring(0, 120) + "…";
 
@@ -619,8 +638,9 @@ public final class MailService {
         mm.folder = folder;
         mm.uid = uid;
         mm.msgid = msgid == null ? "" : msgid;
-        mm.threadKey = knownPeer ? a.id + "|" + peerEmail.toLowerCase(Locale.ROOT)
-                : a.id + (outgoing ? "|?out" : "|?in");
+        mm.threadKey = msgThread;
+        mm.enc = enc;
+        mm.encRaw = encRaw == null ? "" : encRaw;
         mm.peerName = peerName;
         mm.peerEmail = peerEmail;
         mm.subject = subject;
@@ -952,6 +972,25 @@ public final class MailService {
             full = text + q;
         }
 
+        // Сквозное шифрование: если с получателем согласован ключ и шифрование
+        // включено, в письмо уходит только шифротекст. Тема и вложения пока
+        // остаются открытыми — об этом сказано в README.
+        String peerForKey = to == null ? "" : to.trim();
+        int ltKey = peerForKey.lastIndexOf('<');
+        int gtKey = peerForKey.lastIndexOf('>');
+        if (ltKey >= 0 && gtKey > ltKey) peerForKey = peerForKey.substring(ltKey + 1, gtKey).trim();
+        String threadForKey = a.id + "|" + peerForKey.toLowerCase(java.util.Locale.ROOT);
+        String cryptKey = db.chatKey(threadForKey);
+        boolean enc = false;
+        String wire = full;
+        if (cryptKey != null && db.encEnabled(threadForKey) && full.length() > 0) {
+            String block = E2E.encryptBlock(cryptKey, full);
+            if (block != null) {
+                wire = block;
+                enc = true;
+            }
+        }
+
         Session s = Session.getInstance(props(a));
         MimeMessage m = new MimeMessage(s);
         m.setFrom(new InternetAddress(a.email));
@@ -964,7 +1003,7 @@ public final class MailService {
 
         if (!files.isEmpty()) {
             MimeBodyPart textPart = new MimeBodyPart();
-            textPart.setText(full, "UTF-8");
+            textPart.setText(wire, "UTF-8");
             Multipart mp = new MimeMultipart("mixed");
             mp.addBodyPart(textPart);
             for (File f : files) {
@@ -988,7 +1027,7 @@ public final class MailService {
             }
             m.setContent(mp);
         } else {
-            m.setText(full, "UTF-8");
+            m.setText(wire, "UTF-8");
         }
         m.saveChanges();
 
@@ -1005,7 +1044,7 @@ public final class MailService {
 
         if (localId <= 0) {
             try {
-                insertSent(ctx, db, a, to, subject, text, quoteAuthor, quoteText, files, msgid);
+                insertSent(ctx, db, a, to, subject, text, quoteAuthor, quoteText, files, msgid, enc);
             } catch (Exception e) {
                 Log.w(TAG, "local copy: " + e);
             }
@@ -1015,7 +1054,8 @@ public final class MailService {
 
     /** Локальная копия отправленного письма (для чата и для склейки с папкой «Отправленные»). */
     private static void insertSent(Context ctx, Db db, Account a, String to, String subject, String body,
-                                   String quoteAuthor, String quoteText, List<File> attach, String msgid) {
+                                   String quoteAuthor, String quoteText, List<File> attach, String msgid,
+                                   boolean enc) {
         String peer = to == null ? "" : to.trim();
         int lt = peer.lastIndexOf('<');
         int gt = peer.lastIndexOf('>');
@@ -1040,6 +1080,7 @@ public final class MailService {
         m.hasAttach = attach != null && !attach.isEmpty();
         m.quoteAuthor = quoteAuthor == null ? "" : quoteAuthor;
         m.quoteText = quoteText == null ? "" : quoteText;
+        m.enc = enc;
         m.state = MailMessage.ST_SENT;
         long id = db.insertMessage(m);
         if (id > 0 && attach != null) {

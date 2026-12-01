@@ -364,11 +364,16 @@ public class MsgAdapter extends BaseAdapter {
         }
         final MailMessage m = r.msg;
         v.setTranslationX(0);
-        if (!out) {
-            boolean unread = readMark > 0 && m.id > readMark;
-            v.findViewById(R.id.bubble).setBackgroundResource(
-                    unread ? R.drawable.bubble_in_unread : R.drawable.bubble_in);
+        // Зашифрованные письма обводим тонкой зелёной рамкой.
+        boolean unread = !out && readMark > 0 && m.id > readMark;
+        int bubbleBg;
+        if (out) {
+            bubbleBg = m.enc ? R.drawable.bubble_out_enc : R.drawable.bubble_out;
+        } else {
+            bubbleBg = m.enc ? (unread ? R.drawable.bubble_in_unread_enc : R.drawable.bubble_in_enc)
+                    : (unread ? R.drawable.bubble_in_unread : R.drawable.bubble_in);
         }
+        v.findViewById(R.id.bubble).setBackgroundResource(bubbleBg);
         View quoteBox = v.findViewById(R.id.quoteBox);
         if (m.quoteText != null && m.quoteText.trim().length() > 0) {
             quoteBox.setVisibility(View.VISIBLE);

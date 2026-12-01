@@ -1,0 +1,79 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:paddingLeft="20dp"
+        android:paddingRight="20dp"
+        android:paddingTop="10dp"
+        android:paddingBottom="4dp">
+
+        <Switch
+            android:id="@+id/encSwitch"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:minHeight="48dp"
+            android:textSize="16sp"
+            android:textStyle="bold"
+            android:textColor="?attr/c_text" />
+
+        <TextView
+            android:id="@+id/encStatus"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:textSize="13sp"
+            android:lineSpacingExtra="2dp"
+            android:textColor="?attr/c_text2" />
+
+        <TextView
+            android:id="@+id/encQr"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:gravity="center_vertical"
+            android:minHeight="46dp"
+            android:textSize="15sp"
+            android:textColor="?attr/c_accent" />
+
+        <TextView
+            android:id="@+id/encShare"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:minHeight="46dp"
+            android:textSize="15sp"
+            android:textColor="?attr/c_text" />
+
+        <TextView
+            android:id="@+id/encScan"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:minHeight="46dp"
+            android:textSize="15sp"
+            android:textColor="?attr/c_text" />
+
+        <TextView
+            android:id="@+id/encPaste"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:minHeight="46dp"
+            android:textSize="15sp"
+            android:textColor="?attr/c_text" />
+
+        <TextView
+            android:id="@+id/encReset"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:gravity="center_vertical"
+            android:minHeight="46dp"
+            android:textSize="15sp"
+            android:textColor="#FF5252" />
+    </LinearLayout>
+</ScrollView>

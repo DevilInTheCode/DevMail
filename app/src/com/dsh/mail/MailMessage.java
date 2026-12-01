@@ -29,4 +29,8 @@ public class MailMessage {
     public String msgid = "";
     public String quoteAuthor = "";
     public String quoteText = "";
+    /** Письмо было зашифровано сквозным ключом (рисуем зелёную рамку). */
+    public boolean enc;
+    /** Сырой блок шифротекста, если расшифровать сразу не удалось. */
+    public String encRaw = "";
 }

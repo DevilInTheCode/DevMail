@@ -15,7 +15,7 @@ import java.util.Map;
 public class Db extends SQLiteOpenHelper {
 
     private static final String NAME = "mail.db";
-    private static final int VERSION = 13;
+    private static final int VERSION = 14;
 
     private final Context appCtx;
 
@@ -34,7 +34,8 @@ public class Db extends SQLiteOpenHelper {
                 + " folder TEXT, uid INTEGER, thread_key TEXT, peer_name TEXT, peer_email TEXT,"
                 + " subject TEXT, date INTEGER, snippet TEXT, body TEXT, seen INTEGER DEFAULT 0,"
                 + " outgoing INTEGER DEFAULT 0, raw_path TEXT, has_attach INTEGER DEFAULT 0, msgid TEXT,"
-                + " quote_author TEXT, quote_text TEXT, state INTEGER DEFAULT 0, html TEXT)");
+                + " quote_author TEXT, quote_text TEXT, state INTEGER DEFAULT 0, html TEXT,"
+                + " enc INTEGER DEFAULT 0, enc_raw TEXT)");
         d.execSQL("CREATE UNIQUE INDEX idx_msg ON messages(account_id, folder, uid)");
         d.execSQL("CREATE INDEX idx_thread ON messages(thread_key)");
         d.execSQL("CREATE UNIQUE INDEX idx_msgid ON messages(account_id, msgid)");
@@ -46,10 +47,29 @@ public class Db extends SQLiteOpenHelper {
         d.execSQL("CREATE TABLE attachments (id INTEGER PRIMARY KEY AUTOINCREMENT, message_id INTEGER,"
                 + " part INTEGER, name TEXT, mime TEXT, size INTEGER, path TEXT,"
                 + " state INTEGER DEFAULT 0, width INTEGER DEFAULT 0, height INTEGER DEFAULT 0)");
+        d.execSQL("CREATE TABLE crypto (thread_key TEXT PRIMARY KEY, key TEXT, peer_email TEXT,"
+                + " enabled INTEGER DEFAULT 1)");
     }
 
     @Override
     public void onUpgrade(SQLiteDatabase d, int oldV, int newV) {
+        if (oldV < 14) {
+            // Сквозное шифрование: признак «письмо зашифровано» и сырой блок
+            // для повторной расшифровки после обмена ключом.
+            try {
+                d.execSQL("ALTER TABLE messages ADD COLUMN enc INTEGER DEFAULT 0");
+            } catch (Exception ignored) {
+            }
+            try {
+                d.execSQL("ALTER TABLE messages ADD COLUMN enc_raw TEXT");
+            } catch (Exception ignored) {
+            }
+            try {
+                d.execSQL("CREATE TABLE IF NOT EXISTS crypto (thread_key TEXT PRIMARY KEY, key TEXT,"
+                        + " peer_email TEXT, enabled INTEGER DEFAULT 1)");
+            } catch (Exception ignored) {
+            }
+        }
         if (oldV < 10) {
             // Групповые адреса вроде "hidden-recipients": ; попадали в peer_email
             // и превращались в отдельный чат с пустым именем. Такие письма
@@ -403,6 +423,8 @@ public class Db extends SQLiteOpenHelper {
         v.put("quote_text", m.quoteText);
         v.put("state", m.state);
         v.put("html", m.html);
+        v.put("enc", m.enc ? 1 : 0);
+        v.put("enc_raw", m.encRaw == null || m.encRaw.length() == 0 ? null : m.encRaw);
         if (m.msgid != null && m.msgid.length() > 0) v.put("msgid", m.msgid);
         try {
             return getWritableDatabase().update("messages", v, "id=?",
@@ -441,6 +463,8 @@ public class Db extends SQLiteOpenHelper {
         v.put("quote_text", m.quoteText);
         v.put("state", m.state);
         v.put("html", m.html);
+        v.put("enc", m.enc ? 1 : 0);
+        if (m.encRaw != null && m.encRaw.length() > 0) v.put("enc_raw", m.encRaw);
         if (m.msgid != null && m.msgid.length() > 0) v.put("msgid", m.msgid);
         return getWritableDatabase().insertWithOnConflict("messages", null, v, SQLiteDatabase.CONFLICT_IGNORE);
     }
@@ -449,7 +473,8 @@ public class Db extends SQLiteOpenHelper {
         List<MailMessage> out = new ArrayList<MailMessage>();
         Cursor c = getReadableDatabase().rawQuery(
                 "SELECT id,account_id,folder,uid,thread_key,peer_name,peer_email,subject,date,snippet,"
-                        + "body,seen,outgoing,raw_path,has_attach,quote_author,quote_text,state,html FROM messages WHERE thread_key=? ORDER BY date ASC",
+                        + "body,seen,outgoing,raw_path,has_attach,quote_author,quote_text,state,html,enc"
+                        + " FROM messages WHERE thread_key=? ORDER BY date ASC",
                 new String[]{key});
         try {
             while (c.moveToNext()) out.add(readMessage(c));
@@ -462,7 +487,8 @@ public class Db extends SQLiteOpenHelper {
     public MailMessage message(long id) {
         Cursor c = getReadableDatabase().rawQuery(
                 "SELECT id,account_id,folder,uid,thread_key,peer_name,peer_email,subject,date,snippet,"
-                        + "body,seen,outgoing,raw_path,has_attach,quote_author,quote_text,state,html FROM messages WHERE id=?",
+                        + "body,seen,outgoing,raw_path,has_attach,quote_author,quote_text,state,html,enc"
+                        + " FROM messages WHERE id=?",
                 new String[]{String.valueOf(id)});
         try {
             if (c.moveToFirst()) return readMessage(c);
@@ -500,6 +526,7 @@ public class Db extends SQLiteOpenHelper {
         if (m.quoteText == null) m.quoteText = "";
         m.state = c.getInt(17);
         m.html = c.isNull(18) ? "" : c.getString(18);
+        m.enc = c.getInt(19) == 1;
         return m;
     }
 
@@ -568,7 +595,9 @@ public class Db extends SQLiteOpenHelper {
             + " AND x.id > COALESCE((SELECT r.last_id FROM reads r WHERE r.thread_key=m.thread_key),0)),"
             + " (SELECT email FROM accounts a WHERE a.id=m.account_id),"
             + " (SELECT x.snippet FROM messages x WHERE x.thread_key=m.thread_key AND x.outgoing=0"
-            + " ORDER BY x.id DESC LIMIT 1)"
+            + " ORDER BY x.id DESC LIMIT 1),"
+            + " (CASE WHEN EXISTS(SELECT 1 FROM crypto c WHERE c.thread_key=m.thread_key"
+            + " AND c.enabled=1 AND c.key IS NOT NULL AND c.key<>'') THEN 1 ELSE 0 END)"
             + " FROM messages m"
             + " WHERE m.date = (SELECT MAX(y.date) FROM messages y WHERE y.thread_key=m.thread_key)"
             + " AND m.thread_key NOT IN (SELECT dc.thread_key FROM deleted_chats dc WHERE dc.ts >= m.date)";
@@ -600,6 +629,7 @@ public class Db extends SQLiteOpenHelper {
                 it.unread = c.getInt(7);
                 it.accountEmail = c.getString(8);
                 it.inSnippet = c.getString(9);
+                it.enc = c.getInt(10) == 1;
                 if (it.name == null || it.name.trim().length() == 0) it.name = it.email == null ? "" : it.email;
                 out.add(it);
             }
@@ -796,6 +826,111 @@ public class Db extends SQLiteOpenHelper {
     }
 
     /** Закреплённые и заглушённые чаты: ключ -> {pinned, muted}. */
+    // ---------- сквозное шифрование (AES-256-GCM, ключ на контакт) ----------
+
+    /** Ключ чата или null. В базе лежит зашифрованным ключом из Keystore. */
+    public String chatKey(String threadKey) {
+        if (threadKey == null || threadKey.length() == 0) return null;
+        Cursor c = getReadableDatabase().rawQuery(
+                "SELECT key FROM crypto WHERE thread_key=?", new String[]{threadKey});
+        try {
+            if (c.moveToFirst() && !c.isNull(0)) {
+                String plain = Crypto.decrypt(c.getString(0));
+                return plain.length() > 0 ? plain : null;
+            }
+        } catch (Exception ignored) {
+        } finally {
+            c.close();
+        }
+        return null;
+    }
+
+    /** Включено ли шифрование у чата (ключ при этом может отсутствовать). */
+    public boolean encEnabled(String threadKey) {
+        if (threadKey == null || threadKey.length() == 0) return false;
+        Cursor c = getReadableDatabase().rawQuery(
+                "SELECT enabled FROM crypto WHERE thread_key=?", new String[]{threadKey});
+        try {
+            if (c.moveToFirst()) return c.getInt(0) == 1;
+        } catch (Exception ignored) {
+        } finally {
+            c.close();
+        }
+        return false;
+    }
+
+    /** Сохраняет общий ключ (или перезаписывает существующий) и включает шифрование. */
+    public void setChatKey(String threadKey, String key, boolean enabled) {
+        if (threadKey == null || threadKey.length() == 0 || key == null || key.length() == 0) return;
+        ContentValues v = new ContentValues();
+        v.put("thread_key", threadKey);
+        v.put("key", Crypto.encrypt(key));
+        v.put("enabled", enabled ? 1 : 0);
+        try {
+            getWritableDatabase().insertWithOnConflict("crypto", null, v,
+                    SQLiteDatabase.CONFLICT_REPLACE);
+        } catch (Exception ignored) {
+        }
+    }
+
+    public void setEncEnabled(String threadKey, boolean on) {
+        if (threadKey == null || threadKey.length() == 0) return;
+        try {
+            getWritableDatabase().execSQL("UPDATE crypto SET enabled=? WHERE thread_key=?",
+                    new Object[]{on ? 1 : 0, threadKey});
+        } catch (Exception ignored) {
+        }
+    }
+
+    public void clearChatKey(String threadKey) {
+        if (threadKey == null || threadKey.length() == 0) return;
+        try {
+            getWritableDatabase().delete("crypto", "thread_key=?", new String[]{threadKey});
+        } catch (Exception ignored) {
+        }
+    }
+
+    /**
+     * Пробует расшифровать письма чата, которые пришли раньше обмена ключом.
+     * Возвращает число расшифрованных.
+     */
+    public int retryDecrypt(String threadKey, String key) {
+        if (threadKey == null || threadKey.length() == 0 || key == null || key.length() == 0) return 0;
+        int done = 0;
+        List<Long> ids = new ArrayList<Long>();
+        List<String> raws = new ArrayList<String>();
+        Cursor c = getReadableDatabase().rawQuery(
+                "SELECT id, enc_raw FROM messages WHERE thread_key=? AND enc_raw IS NOT NULL"
+                        + " AND enc_raw<>''", new String[]{threadKey});
+        try {
+            while (c.moveToNext()) {
+                ids.add(Long.valueOf(c.getLong(0)));
+                raws.add(c.getString(1));
+            }
+        } catch (Exception ignored) {
+        } finally {
+            c.close();
+        }
+        for (int i = 0; i < ids.size(); i++) {
+            String plain = E2E.decryptBlock(key, raws.get(i));
+            if (plain == null || plain.length() == 0) continue;
+            String snip = plain.replace('\n', ' ').replace('\r', ' ').replaceAll("\\s+", " ").trim();
+            if (snip.length() > 120) snip = snip.substring(0, 120) + "…";
+            ContentValues v = new ContentValues();
+            v.put("body", plain);
+            v.put("snippet", snip);
+            v.put("enc", 1);
+            v.putNull("enc_raw");
+            try {
+                getWritableDatabase().update("messages", v, "id=?",
+                        new String[]{String.valueOf(ids.get(i).longValue())});
+                done++;
+            } catch (Exception ignored) {
+            }
+        }
+        return done;
+    }
+
     public Map<String, int[]> chatFlags() {
         Map<String, int[]> out = new HashMap<String, int[]>();
         Cursor c = getReadableDatabase().rawQuery("SELECT thread_key, pinned, muted FROM chat_flags", null);
