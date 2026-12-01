@@ -41,9 +41,15 @@ public class MsgAdapter extends BaseAdapter {
         void onAttach(MailMessage m, AttachmentInfo a);
     }
 
+    /** Нажатие на файл (не картинку и не голосовое): меню «Открыть / Сохранить / Поделиться». */
+    public interface OnFile {
+        void onFile(MailMessage m, AttachmentInfo a);
+    }
+
     private final Context ctx;
     private final List<Row> rows = new ArrayList<Row>();
     private OnAttach onAttach;
+    private OnFile onFile;
     private Map<Long, List<AttachmentInfo>> atts = new HashMap<Long, List<AttachmentInfo>>();
     private long highlightId;
     /** id, до которого всё прочитано: более новые входящие подсвечиваются. */
@@ -57,6 +63,10 @@ public class MsgAdapter extends BaseAdapter {
 
     public void setOnAttach(OnAttach l) {
         onAttach = l;
+    }
+
+    public void setOnFile(OnFile l) {
+        onFile = l;
     }
 
     private int dp(float v) {
@@ -140,7 +150,13 @@ public class MsgAdapter extends BaseAdapter {
                 if (!a.downloaded()) sb.append(" · ⬇ ").append(L.t("Загрузить"));
                 row.setText(sb.toString());
                 row.setOnClickListener(x -> {
-                    if (onAttach != null) onAttach.onAttach(m, a);
+                    if (a.isImage()) {
+                        if (onAttach != null) onAttach.onAttach(m, a);
+                    } else if (onFile != null) {
+                        onFile.onFile(m, a);
+                    } else if (onAttach != null) {
+                        onAttach.onAttach(m, a);
+                    }
                 });
                 box.addView(row);
             }

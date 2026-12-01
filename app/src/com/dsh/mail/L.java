@@ -442,6 +442,7 @@ public final class L {
         DICT.put("Открыть", "Open");
         DICT.put("Сохранить на устройстве", "Save to device");
         DICT.put("Поделиться", "Share");
+        DICT.put("Сохранить все", "Save all");
         DICT.put("Сохраняю файлы…", "Saving files…");
         DICT.put("Сохранено файлов: ", "Files saved: ");
         DICT.put("Не удалось сохранить: ", "Could not save: ");

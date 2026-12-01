@@ -164,7 +164,6 @@ public class ChatActivity extends Activity {
         ((TextView) findViewById(R.id.peerEmail)).setText(peerEmail);
         findViewById(R.id.btnBack).setOnClickListener(v -> finish());
         findViewById(R.id.btnChatMenu).setOnClickListener(v -> showChatMenu());
-        findViewById(R.id.btnChatFiles).setOnClickListener(v -> showFilesMenu());
 
         debugChat = Db.DEBUG_THREAD.equals(threadKey);
         if (debugChat) {
@@ -172,7 +171,6 @@ public class ChatActivity extends Activity {
             findViewById(R.id.replyBar).setVisibility(View.GONE);
             findViewById(R.id.btnChatMenu).setVisibility(View.GONE);
             findViewById(R.id.btnChatSearch).setVisibility(View.GONE);
-            findViewById(R.id.btnChatFiles).setVisibility(View.GONE);
             peerNameView.setText(L.t("Журнал отладки"));
             ((TextView) findViewById(R.id.peerEmail)).setText(L.t("ошибки синхронизации и подключения"));
             View copyAll = findViewById(R.id.btnCopyAll);
@@ -188,6 +186,7 @@ public class ChatActivity extends Activity {
         list.setCacheColorHint(0);
         adapter = new MsgAdapter(this);
         adapter.setOnAttach((mm, aa) -> onAttachmentTap(mm, aa));
+        adapter.setOnFile((mm, aa) -> showFileActions(mm, aa));
         list.setAdapter(adapter);
         swipe = new ListSwipe(list, true, row -> row, (pos, dir) -> {
             MailMessage m = adapter.messageAt(pos);
@@ -195,11 +194,7 @@ public class ChatActivity extends Activity {
         });
         swipe.attach();
         list.setOnItemClickListener((p, v, pos, id) -> {
-            if (adapter.isNewDivider(pos)) {
-                jumpTo(pos, Ui.dp(this, 8));
-                return;
-            }
-            onBubble(pos);
+            if (adapter.isNewDivider(pos)) jumpTo(pos, Ui.dp(this, 8));
         });
 
         floatDate = findViewById(R.id.floatDate);
@@ -1015,7 +1010,6 @@ public class ChatActivity extends Activity {
         adapter.setHighlight(0);
         adapter.setReadMark(readMark);
         adapter.setMessages(msgs, map, newMark);
-        updateFilesButton();
         list.post(new Runnable() {
             @Override
             public void run() {
@@ -1355,9 +1349,8 @@ public class ChatActivity extends Activity {
         if (pos >= 0) jumpTo(pos, Ui.dp(this, 70));
     }
 
-    private void onBubble(int pos) {
-        MailMessage m = adapter.messageAt(pos);
-        if (m == null || !m.hasAttach) return;
+    /** Вложения одного сообщения: список и «Сохранить все». */
+    private void showMessageAttachments(final MailMessage m) {
         final List<AttachmentInfo> atts = db.attachments(m.id);
         if (atts.isEmpty()) return;
         final String[] names = new String[atts.size()];
@@ -1366,9 +1359,27 @@ public class ChatActivity extends Activity {
             names[i] = a.name + (a.prettySize().length() > 0 ? "  (" + a.prettySize() + ")" : "");
         }
         new AlertDialog.Builder(this)
-                .setTitle(L.t("Вложения"))
-                .setItems(names, (d, which) -> onAttachmentTap(m, atts.get(which)))
+                .setTitle(L.t("Вложения") + " · " + atts.size())
+                .setItems(names, (d, which) -> showSaveShare(m, atts.get(which)))
+                .setPositiveButton(L.t("Сохранить все"), (d, w) -> {
+                    List<MailMessage> owners = new ArrayList<MailMessage>();
+                    for (int i = 0; i < atts.size(); i++) owners.add(m);
+                    saveAllFiles(owners, atts);
+                })
                 .setNegativeButton(L.t("Закрыть"), null)
+                .show();
+    }
+
+    /** Сохранить или поделиться одним вложением из меню сообщения. */
+    private void showSaveShare(final MailMessage msg, final AttachmentInfo a) {
+        new AlertDialog.Builder(this)
+                .setTitle(a.name)
+                .setItems(new String[]{L.t("Сохранить на устройстве"), L.t("Поделиться")},
+                        (d, w) -> {
+                            if (w == 0) saveOneFile(msg, a);
+                            else shareOneFile(msg, a);
+                        })
+                .setNegativeButton(L.t("Отмена"), null)
                 .show();
     }
 
@@ -1453,56 +1464,6 @@ public class ChatActivity extends Activity {
     }
 
     // ---------- файлы диалога: сохранить в Downloads и поделиться ----------
-
-    /** Кнопка «файлы» в шапке видна только там, где есть вложения. */
-    private void updateFilesButton() {
-        View v = findViewById(R.id.btnChatFiles);
-        if (v == null) return;
-        if (debugChat) {
-            v.setVisibility(View.GONE);
-            return;
-        }
-        v.setVisibility(db.attachmentCount(threadKey) > 0 ? View.VISIBLE : View.GONE);
-    }
-
-    private void showFilesMenu() {
-        final List<MailMessage> msgs = db.thread(threadKey);
-        final List<MailMessage> owners = new ArrayList<MailMessage>();
-        final List<AttachmentInfo> files = new ArrayList<AttachmentInfo>();
-        for (MailMessage m : msgs) {
-            if (!m.hasAttach) continue;
-            List<AttachmentInfo> list = db.attachments(m.id);
-            if (list == null) continue;
-            for (AttachmentInfo a : list) {
-                owners.add(m);
-                files.add(a);
-            }
-        }
-        if (files.isEmpty()) {
-            Toast.makeText(this, L.t("В этом чате нет файлов"), Toast.LENGTH_SHORT).show();
-            updateFilesButton();
-            return;
-        }
-        String[] items = new String[files.size() + 2];
-        items[0] = L.t("💾  Сохранить все файлы");
-        items[1] = L.t("↗  Поделиться всеми файлами");
-        for (int i = 0; i < files.size(); i++) {
-            AttachmentInfo a = files.get(i);
-            StringBuilder sb = new StringBuilder();
-            sb.append(a.downloaded() ? "📎 " : "⬇ ").append(a.name);
-            if (a.size > 0) sb.append(" · ").append(a.prettySize());
-            items[i + 2] = sb.toString();
-        }
-        new AlertDialog.Builder(this)
-                .setTitle(L.t("Файлы диалога") + " · " + files.size())
-                .setItems(items, (d, w) -> {
-                    if (w == 0) saveAllFiles(owners, files);
-                    else if (w == 1) shareAllFiles(owners, files);
-                    else showFileActions(owners.get(w - 2), files.get(w - 2));
-                })
-                .setNegativeButton(L.t("Закрыть"), null)
-                .show();
-    }
 
     private void showFileActions(final MailMessage msg, final AttachmentInfo a) {
         final String[] items = {L.t("Открыть"), L.t("Сохранить на устройстве"),
@@ -1598,47 +1559,6 @@ public class ChatActivity extends Activity {
                 }
             });
         }).start());
-    }
-
-    private void shareAllFiles(final List<MailMessage> owners, final List<AttachmentInfo> files) {
-        Toast.makeText(this, L.t("Готовлю файлы…"), Toast.LENGTH_SHORT).show();
-        new Thread(() -> {
-            final ArrayList<Uri> uris = new ArrayList<Uri>();
-            String lastErr = null;
-            for (int i = 0; i < files.size(); i++) {
-                try {
-                    File f = fileOnDisk(owners.get(i), files.get(i));
-                    uris.add(uriFor(f));
-                } catch (Exception e) {
-                    lastErr = e.getMessage();
-                }
-            }
-            final String err = lastErr;
-            ui.post(() -> {
-                load();
-                if (uris.isEmpty()) {
-                    Toast.makeText(ChatActivity.this, L.t("Не удалось подготовить файлы: ")
-                            + (err == null ? "" : err), Toast.LENGTH_LONG).show();
-                    return;
-                }
-                Intent send;
-                if (uris.size() == 1) {
-                    send = new Intent(Intent.ACTION_SEND);
-                    send.putExtra(Intent.EXTRA_STREAM, uris.get(0));
-                } else {
-                    send = new Intent(Intent.ACTION_SEND_MULTIPLE);
-                    send.putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris);
-                }
-                send.setType("*/*");
-                send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                try {
-                    startActivity(Intent.createChooser(send, L.t("Поделиться файлами")));
-                } catch (Exception e) {
-                    Toast.makeText(ChatActivity.this, L.t("Нет приложения для отправки"),
-                            Toast.LENGTH_SHORT).show();
-                }
-            });
-        }).start();
     }
 
     private void shareOneFile(final MailMessage msg, final AttachmentInfo a) {
@@ -2169,6 +2089,8 @@ public class ChatActivity extends Activity {
         labels.add(L.t("Переслать")); ids.add(1);
         labels.add(L.t("Копировать текст")); ids.add(2);
         if (!m.outgoing) { labels.add(L.t("Отметить непрочитанным")); ids.add(3); }
+        final boolean withAtts = m.hasAttach && !db.attachments(m.id).isEmpty();
+        if (withAtts) { labels.add(L.t("Вложения")); ids.add(5); }
         labels.add(L.t("Удалить (локально)")); ids.add(4);
 
         new AlertDialog.Builder(this)
@@ -2191,6 +2113,9 @@ public class ChatActivity extends Activity {
                             break;
                         case 4:
                             confirmDelete(m);
+                            break;
+                        case 5:
+                            showMessageAttachments(m);
                             break;
                     }
                 })
