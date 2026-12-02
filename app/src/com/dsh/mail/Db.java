@@ -1145,6 +1145,9 @@ public class Db extends SQLiteOpenHelper {
             v.put("body", plain);
             v.put("snippet", snip);
             v.put("enc", 1);
+            // В базе мог остаться HTML-перехватчик (обёртка тепловой карты):
+            // после расшифровки показываем именно открытый текст.
+            v.put("html", "");
             v.putNull("enc_raw");
             try {
                 getWritableDatabase().update("messages", v, "id=?",

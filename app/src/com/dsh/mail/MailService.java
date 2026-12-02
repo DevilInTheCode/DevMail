@@ -724,7 +724,10 @@ public final class MailService {
         mm.rawPath = rawPath;
         mm.hasAttach = !atts.isEmpty();
         mm.state = outgoing ? MailMessage.ST_DELIVERED : 0;
-        mm.html = HtmlText.clean(html.toString());
+        // Зашифрованное письмо показываем расшифрованным текстом: исходный
+        // HTML (например, обёртка тепловой карты) иначе перекрыл бы его
+        // в пузыре чата и получатель видел бы только служебный отчёт.
+        mm.html = enc ? "" : HtmlText.clean(htmlSrc);
 
         if (existingId > 0) {
             // Перечитываем письмо, у которого раньше не распознался отправитель.
