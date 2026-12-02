@@ -55,6 +55,8 @@ public class MainActivity extends Activity {
     private TextView tabSettings;
     private int tab;
     private boolean syncing;
+    /** Свайп пришёл во время синхронизации — повторить после неё. */
+    private boolean pendingSync;
     private View searchBar;
     private EditText searchInput;
     private String query = "";
@@ -232,9 +234,14 @@ public class MainActivity extends Activity {
                 startActivity(compose);
             }
         });
-        findViewById(R.id.btnRefresh).setOnClickListener(v -> syncNow());
         findViewById(R.id.btnAddAccount).setOnClickListener(v ->
                 startActivity(new Intent(this, AccountEditActivity.class)));
+        TextView upd = (TextView) findViewById(R.id.btnCheckUpdates);
+        upd.setText(L.t("Проверить обновления"));
+        upd.setOnClickListener(v -> Updater.check(this, false));
+        TextView inviteInfo = (TextView) findViewById(R.id.btnInviteLinks);
+        inviteInfo.setText(L.t("Ссылки-приглашения"));
+        inviteInfo.setOnClickListener(v -> showInviteLinks());
 
         tabChats = (TextView) findViewById(R.id.tabChats);
         tabSettings = (TextView) findViewById(R.id.tabSettings);
@@ -288,6 +295,7 @@ public class MainActivity extends Activity {
         applyJournal();
         reportMigration();
         setupVersion();
+        Updater.checkOnLaunch(this);
         Schedule.reschedule(this);
         if (!db.accounts().isEmpty() && b == null) syncNow();
     }
@@ -486,6 +494,39 @@ public class MainActivity extends Activity {
                             d.dismiss();
                         })
                 .setNegativeButton(L.t("Отмена"), null)
+                .show();
+    }
+
+    /** Что за ссылки-приглашения и как убедиться, что система их отдаёт DevMail. */
+    private void showInviteLinks() {
+        final String test = E2E.inviteUri("test@example.com", E2E.newKey(), null, null)
+                + "&test=1";
+        android.content.pm.ResolveInfo ri = getPackageManager().resolveActivity(
+                new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(test)), 0);
+        String handler = ri == null ? L.t("не найден")
+                : String.valueOf(ri.activityInfo.packageName);
+        new AlertDialog.Builder(this)
+                .setTitle(L.t("Ссылки-приглашения"))
+                .setMessage(L.t("Ключ шифрования передаётся ссылкой "
+                        + "devmail://invite?email=…&key=… или qmail://invite?…\n\n"
+                        + "В настройках Android «Открывать по умолчанию» эти ссылки не показываются: "
+                        + "там перечислены только http(s)-сайты. Для собственного формата это нормально — "
+                        + "обработчик всё равно зарегистрирован в приложении.\n\n"
+                        + "Обработчик сейчас: ") + handler)
+                .setPositiveButton(L.t("Проверить"), (d, w) -> {
+                    try {
+                        startActivity(new Intent(Intent.ACTION_VIEW,
+                                android.net.Uri.parse(test)));
+                    } catch (Exception e) {
+                        Toast.makeText(this, L.t("Система не открыла ссылку"),
+                                Toast.LENGTH_LONG).show();
+                    }
+                })
+                .setNeutralButton(L.t("Скопировать адрес"), (d, w) -> {
+                    Ui.copy(this, test);
+                    Toast.makeText(this, L.t("Ссылка скопирована"), Toast.LENGTH_SHORT).show();
+                })
+                .setNegativeButton(L.t("Закрыть"), null)
                 .show();
     }
 
@@ -900,7 +941,6 @@ public class MainActivity extends Activity {
 
     private void applySelectionUi() {
         View search = findViewById(R.id.btnSearch);
-        View refresh = findViewById(R.id.btnRefresh);
         View create = findViewById(R.id.btnNew);
         View selRead = findViewById(R.id.btnSelRead);
         View selDelete = findViewById(R.id.btnSelDelete);
@@ -909,7 +949,6 @@ public class MainActivity extends Activity {
         if (selMode) {
             title.setText(L.t("Выбрано: ") + selected.size());
             search.setVisibility(View.GONE);
-            refresh.setVisibility(View.GONE);
             create.setVisibility(View.GONE);
             searchBar.setVisibility(View.GONE);
             selRead.setVisibility(View.VISIBLE);
@@ -921,7 +960,6 @@ public class MainActivity extends Activity {
             boolean chats = tab == 0;
             title.setText(L.t(getString(chats ? R.string.title_chats : R.string.title_settings)));
             search.setVisibility(chats ? View.VISIBLE : View.GONE);
-            refresh.setVisibility(chats ? View.VISIBLE : View.GONE);
             create.setVisibility(chats ? View.VISIBLE : View.GONE);
             selRead.setVisibility(View.GONE);
             selDelete.setVisibility(View.GONE);
@@ -1285,7 +1323,9 @@ public class MainActivity extends Activity {
 
     private void syncNow(boolean fromPull) {
         if (syncing) {
-            if (fromPull) finishPullRefresh();
+            // Свайп во время фоновой синхронизации не должен «проглатываться»:
+            // запоминаем просьбу и повторим её сразу после текущей.
+            if (fromPull) pendingSync = true;
             return;
         }
         final List<Account> accs = db.accounts();
@@ -1318,6 +1358,11 @@ public class MainActivity extends Activity {
                     }
                     if (r.error != null) details.append(L.t("\n  ошибка: ")).append(r.error);
                     details.append('\n');
+                    // Показываем новые письма сразу после каждого ящика,
+                    // не дожидаясь остальных: иначе свайп «тормозит».
+                    ui.post(() -> {
+                        if (!isFinishing()) reload();
+                    });
                 } catch (Throwable e) {
                     final String report = crashReport(a.email, e);
                     db.log(L.t("Сбой синхронизации"), report);
@@ -1327,9 +1372,15 @@ public class MainActivity extends Activity {
             final int fAdded = added;
             ui.post(() -> {
                 syncing = false;
+                if (pendingSync) {
+                    pendingSync = false;
+                    syncNow(true);
+                    return;
+                }
                 finishPullRefresh();
                 if (isFinishing()) return;
                 reload();
+                LiveSync.poke();
                 if (errors.length() > 0) {
                     final String report = (errors.toString() + "\n" + details.toString()).trim();
                     new AlertDialog.Builder(MainActivity.this)
@@ -1340,6 +1391,8 @@ public class MainActivity extends Activity {
                             .show();
                 } else if (fAdded > 0) {
                     Toast.makeText(MainActivity.this, L.t("Новых писем: ") + fAdded, Toast.LENGTH_SHORT).show();
+                } else if (fromPull) {
+                    Toast.makeText(MainActivity.this, L.t("Новых писем нет"), Toast.LENGTH_SHORT).show();
                 }
             });
         } catch (Throwable t) {

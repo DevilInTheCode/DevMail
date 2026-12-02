@@ -29,6 +29,32 @@
             android:lineSpacingExtra="2dp"
             android:textColor="?attr/c_text2" />
 
+        <Switch
+            android:id="@+id/encMaskSwitch"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:minHeight="48dp"
+            android:textSize="16sp"
+            android:textStyle="bold"
+            android:textColor="?attr/c_text" />
+
+        <Spinner
+            android:id="@+id/encMaskDict"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:minHeight="44dp"
+            android:visibility="gone" />
+
+        <TextView
+            android:id="@+id/encMaskHint"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:textSize="12sp"
+            android:lineSpacingExtra="2dp"
+            android:textColor="?attr/c_text2"
+            android:visibility="gone" />
+
         <TextView
             android:id="@+id/encQr"
             android:layout_width="match_parent"

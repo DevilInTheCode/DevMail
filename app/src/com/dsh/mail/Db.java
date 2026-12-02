@@ -15,7 +15,7 @@ import java.util.Map;
 public class Db extends SQLiteOpenHelper {
 
     private static final String NAME = "mail.db";
-    private static final int VERSION = 17;
+    private static final int VERSION = 18;
 
     private final Context appCtx;
 
@@ -51,11 +51,24 @@ public class Db extends SQLiteOpenHelper {
                 + " state INTEGER DEFAULT 0, width INTEGER DEFAULT 0, height INTEGER DEFAULT 0,"
                 + " enc INTEGER DEFAULT 0)");
         d.execSQL("CREATE TABLE crypto (thread_key TEXT PRIMARY KEY, key TEXT, peer_email TEXT,"
-                + " enabled INTEGER DEFAULT 1, mb TEXT, me TEXT)");
+                + " enabled INTEGER DEFAULT 1, mb TEXT, me TEXT, mask_dict INTEGER DEFAULT 0,"
+                + " mask_seed TEXT)");
     }
 
     @Override
     public void onUpgrade(SQLiteDatabase d, int oldV, int newV) {
+        if (oldV < 18) {
+            // Маскировка шифрованных писем под обычные фразы: набор слов и
+            // seed перемешивания словаря живут в строке ключа диалога.
+            try {
+                d.execSQL("ALTER TABLE crypto ADD COLUMN mask_dict INTEGER DEFAULT 0");
+            } catch (Exception ignored) {
+            }
+            try {
+                d.execSQL("ALTER TABLE crypto ADD COLUMN mask_seed TEXT");
+            } catch (Exception ignored) {
+            }
+        }
         if (oldV < 17) {
             // Очищенные диалоги: чат остаётся в списке с пустым состоянием.
             try {
@@ -922,6 +935,66 @@ public class Db extends SQLiteOpenHelper {
         return null;
     }
 
+    /** Набор слов для маскировки: 0 — выключена, 1…4 — набор из MaskData. */
+    public int maskDict(String threadKey) {
+        return cryptoInt(threadKey, "mask_dict");
+    }
+
+    /** Seed перемешивания словаря маскировки или null. */
+    public String maskSeed(String threadKey) {
+        if (threadKey == null || threadKey.length() == 0) return null;
+        Cursor c = getReadableDatabase().rawQuery(
+                "SELECT mask_seed FROM crypto WHERE thread_key=?", new String[]{threadKey});
+        try {
+            if (c.moveToFirst() && !c.isNull(0)) {
+                String s = c.getString(0);
+                return Mask.validSeed(s) ? s.trim() : null;
+            }
+        } catch (Exception ignored) {
+        } finally {
+            c.close();
+        }
+        return null;
+    }
+
+    private int cryptoInt(String threadKey, String col) {
+        if (threadKey == null || threadKey.length() == 0) return 0;
+        Cursor c = getReadableDatabase().rawQuery(
+                "SELECT " + col + " FROM crypto WHERE thread_key=?", new String[]{threadKey});
+        try {
+            if (c.moveToFirst()) return c.getInt(0);
+        } catch (Exception ignored) {
+        } finally {
+            c.close();
+        }
+        return 0;
+    }
+
+    /**
+     * Включает/выключает маскировку и запоминает набор со seed.
+     * При включении без seed генерирует его — иначе собеседник не соберёт словарь.
+     */
+    public String setMask(String threadKey, int dict, String seed) {
+        if (threadKey == null || threadKey.length() == 0) return null;
+        if (dict < 1 || dict > Mask.IDS.length) {
+            try {
+                getWritableDatabase().execSQL(
+                        "UPDATE crypto SET mask_dict=0 WHERE thread_key=?", new Object[]{threadKey});
+            } catch (Exception ignored) {
+            }
+            return null;
+        }
+        String s = Mask.validSeed(seed) ? seed.trim() : Mask.newSeed();
+        try {
+            getWritableDatabase().execSQL(
+                    "UPDATE crypto SET mask_dict=?, mask_seed=? WHERE thread_key=?",
+                    new Object[]{Integer.valueOf(dict), s, threadKey});
+        } catch (Exception ignored) {
+            return null;
+        }
+        return s;
+    }
+
     /** Включено ли шифрование у чата (ключ при этом может отсутствовать). */
     public boolean encEnabled(String threadKey) {
         if (threadKey == null || threadKey.length() == 0) return false;
@@ -1054,8 +1127,13 @@ public class Db extends SQLiteOpenHelper {
         } finally {
             c.close();
         }
+        String seed = maskSeed(threadKey);
         for (int i = 0; i < ids.size(); i++) {
             String plain = E2E.decryptBlock(key, raws.get(i));
+            if (plain == null || plain.length() == 0) {
+                // Письмо могло быть не в base64-блоке, а замаскировано фразами.
+                plain = Mask.tryDecode(key, seed, raws.get(i));
+            }
             if (plain == null || plain.length() == 0) continue;
             String snip = plain.replace('\n', ' ').replace('\r', ' ').replaceAll("\\s+", " ").trim();
             if (snip.length() > 120) snip = snip.substring(0, 120) + "…";

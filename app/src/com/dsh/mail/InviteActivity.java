@@ -21,6 +21,12 @@ public class InviteActivity extends Activity {
         super.onCreate(b);
         Intent in = getIntent();
         Uri data = in == null ? null : in.getData();
+        // Проверка из «Настройки → О приложении»: ничего не сохраняем.
+        if (data != null && "1".equals(data.getQueryParameter("test"))) {
+            Toast.makeText(this, L.t("Обработчик ссылок работает"), Toast.LENGTH_LONG).show();
+            finish();
+            return;
+        }
         String raw = data == null ? (in == null ? null : in.getStringExtra(Intent.EXTRA_TEXT)) : data.toString();
         String[] inv = E2E.parseInvite(raw);
         if (inv == null) {
@@ -47,6 +53,12 @@ public class InviteActivity extends Activity {
         if (inv[2] != null && inv[3] != null) {
             db.setChatMarkers(threadKey, inv[2], inv[3]);
         }
+        int mask = 0;
+        try {
+            mask = Integer.parseInt(inv[4]);
+        } catch (Exception ignored) {
+        }
+        db.setMask(threadKey, mask, inv[5]);
         AttachStore.repairNames(this, db, threadKey, key);
         db.setAccepted(threadKey, true);
         db.retryDecrypt(threadKey, key);

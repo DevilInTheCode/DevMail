@@ -30,12 +30,15 @@ public class QrActivity extends Activity {
         if (key == null) key = "";
         String mb = getIntent().getStringExtra("mb");
         String me = getIntent().getStringExtra("me");
-        final String link = E2E.inviteUri(email, key, mb, me);
+        int mask = getIntent().getIntExtra("mask", 0);
+        String seed = getIntent().getStringExtra("seed");
+        final String link = E2E.inviteUri(email, key, mb, me, mask, seed);
 
         ((TextView) findViewById(R.id.qrTitle)).setText(L.t("Мой QR-код"));
         ((TextView) findViewById(R.id.qrHint)).setText(L.t(
                 "Собеседник сканирует код в DevMail — и диалог с вами становится зашифрованным. "
-                        + "Тот же ключ можно отправить ссылкой."));
+                        + "Тот же ключ можно отправить ссылкой.")
+                + (mask >= 1 ? "\n" + L.t("В ссылку также входит набор слов для маскировки.") : ""));
         ((TextView) findViewById(R.id.qrEmail)).setText(email);
         ((TextView) findViewById(R.id.qrLink)).setText(link);
 

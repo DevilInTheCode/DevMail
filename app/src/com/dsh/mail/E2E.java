@@ -188,8 +188,11 @@ public final class E2E {
         return s;
     }
 
-    /** Шифрует текст и заворачивает в случайные метки диалога. */
-    public static String encryptBlock(String key, String plain, String mb, String me) {
+    /**
+     * Шифрует произвольные байты: IV (12) || ciphertext || tag (16).
+     * Нужно маскировке, которой важна не base64, а сами байты.
+     */
+    public static byte[] encryptBytes(String key, byte[] plain) {
         byte[] k = decodeKey(key);
         if (k == null || plain == null) return null;
         try {
@@ -198,10 +201,39 @@ public final class E2E {
             Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
             c.init(Cipher.ENCRYPT_MODE, new SecretKeySpec(k, "AES"),
                     new GCMParameterSpec(TAG_BITS, iv));
-            byte[] ct = c.doFinal(plain.getBytes(StandardCharsets.UTF_8));
+            byte[] ct = c.doFinal(plain);
             byte[] all = new byte[iv.length + ct.length];
             System.arraycopy(iv, 0, all, 0, iv.length);
             System.arraycopy(ct, 0, all, iv.length, ct.length);
+            return all;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /** Расшифровывает байты из {@link #encryptBytes}; null — ключ не тот или блок битый. */
+    public static String decryptBytes(String key, byte[] all) {
+        byte[] k = decodeKey(key);
+        if (k == null || all == null || all.length <= IV_LEN + 16) return null;
+        try {
+            byte[] iv = new byte[IV_LEN];
+            System.arraycopy(all, 0, iv, 0, IV_LEN);
+            Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
+            c.init(Cipher.DECRYPT_MODE, new SecretKeySpec(k, "AES"),
+                    new GCMParameterSpec(TAG_BITS, iv));
+            byte[] pt = c.doFinal(all, IV_LEN, all.length - IV_LEN);
+            return new String(pt, StandardCharsets.UTF_8);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /** Шифрует текст и заворачивает в случайные метки диалога. */
+    public static String encryptBlock(String key, String plain, String mb, String me) {
+        byte[] all = encryptBytes(key, plain == null ? null
+                : plain.getBytes(StandardCharsets.UTF_8));
+        if (all == null) return null;
+        try {
             String payload = base64(all);
             String b = mb == null ? "" : mb.trim();
             String e = me == null ? "" : me.trim();
@@ -272,6 +304,18 @@ public final class E2E {
         return sb.toString();
     }
 
+    /**
+     * Ссылка-приглашение с маскировкой: mask — номер набора слов, seed —
+     * ключ перемешивания словарей. Без них собеседник прочитает только
+     * обычные (base64-в-метках) письма.
+     */
+    public static String inviteUri(String email, String key, String mb, String me,
+                                   int mask, String seed) {
+        String base = inviteUri(email, key, mb, me);
+        if (mask < 1 || mask > Mask.IDS.length || !Mask.validSeed(seed)) return base;
+        return base + "&mask=" + mask + "&seed=" + seed.trim();
+    }
+
     /** Ссылка без случайных меток (старый формат, для совместимости). */
     public static String inviteUri(String email, String key) {
         return inviteUri(email, key, null, null);
@@ -298,6 +342,8 @@ public final class E2E {
         String key = null;
         String mb = null;
         String me = null;
+        String maskRaw = null;
+        String seed = null;
         for (String part : query.split("&")) {
             int eq = part.indexOf('=');
             if (eq <= 0) continue;
@@ -307,6 +353,8 @@ public final class E2E {
             else if ("key".equals(n)) key = v == null ? null : v.trim();
             else if ("mb".equals(n)) mb = v == null ? null : v.trim();
             else if ("me".equals(n)) me = v == null ? null : v.trim();
+            else if ("mask".equals(n)) maskRaw = v == null ? null : v.trim();
+            else if ("seed".equals(n)) seed = v == null ? null : v.trim();
         }
         if (email == null || email.indexOf('@') <= 0) return null;
         if (!validKey(key)) return null;
@@ -316,7 +364,17 @@ public final class E2E {
             mb = null;
             me = null;
         }
-        return new String[]{email, key, mb, me};
+        int mask = 0;
+        try {
+            mask = Integer.parseInt(maskRaw == null ? "" : maskRaw);
+        } catch (Exception ignored) {
+        }
+        if (mask < 1 || mask > Mask.IDS.length || !Mask.validSeed(seed)) {
+            mask = 0;
+            seed = null;
+        }
+        // {email, key, mb, me, mask, seed} — первые четыре поля те же, что раньше.
+        return new String[]{email, key, mb, me, String.valueOf(mask), seed};
     }
 
     /** QR-код со ссылкой-приглашением (чёрное на белом, чтобы читалось любым сканером). */

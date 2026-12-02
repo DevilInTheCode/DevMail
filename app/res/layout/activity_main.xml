@@ -55,11 +55,6 @@
             android:src="@drawable/ic_search" />
 
         <ImageView
-            android:id="@+id/btnRefresh"
-            style="@style/IconBtnAccent"
-            android:src="@drawable/ic_refresh" />
-
-        <ImageView
             android:id="@+id/btnNew"
             style="@style/IconBtnAccent"
             android:src="@drawable/ic_plus"
@@ -321,6 +316,20 @@
                         android:textSize="14sp"
                         android:textColor="?attr/c_danger" />
                 </LinearLayout>
+
+                <TextView style="@style/Section" android:text="О ПРИЛОЖЕНИИ" />
+
+                <TextView
+                    android:id="@+id/btnCheckUpdates"
+                    style="@style/Card"
+                    android:textSize="14sp"
+                    android:textColor="?attr/c_accent" />
+
+                <TextView
+                    android:id="@+id/btnInviteLinks"
+                    style="@style/Card"
+                    android:textSize="14sp"
+                    android:textColor="?attr/c_text" />
 
                 <TextView
                     android:id="@+id/appVersion"

@@ -502,6 +502,41 @@ public final class L {
         DICT.put("Не удалось включить камеру", "Could not start the camera");
         DICT.put("Закрыть", "Close");
         DICT.put("Сначала добавьте аккаунт", "Add an account first");
+        DICT.put("Проверить обновления", "Check for updates");
+        DICT.put("Проверяю обновления…", "Checking for updates…");
+        DICT.put("Проверяю обновления", "Checking for updates");
+        DICT.put("Не удалось проверить обновления: ", "Could not check for updates: ");
+        DICT.put("У вас последняя версия ", "You have the latest version ");
+        DICT.put("Доступно обновление", "Update available");
+        DICT.put("Текущая версия: ", "Current version: ");
+        DICT.put("Новая версия: ", "New version: ");
+        DICT.put("Установить поверх — переписка и настройки сохранятся.",
+                "Install over the current version — chats and settings are kept.");
+        DICT.put("Скачать", "Download");
+        DICT.put("Позже", "Later");
+        DICT.put("Ссылки-приглашения", "Invite links");
+        DICT.put("Обработчик ссылок работает", "Link handler works");
+        DICT.put("Система не открыла ссылку", "System did not open the link");
+        DICT.put("Скопировать адрес", "Copy address");
+        DICT.put("Использовать маскировку", "Use masking");
+        DICT.put("Русские рабочие фразы", "Russian work phrases");
+        DICT.put("Русские фразы природа", "Russian nature phrases");
+        DICT.put("English work words", "English work words");
+        DICT.put("English nature words", "English nature words");
+        DICT.put("Маскировка выключена", "Masking off");
+        DICT.put("Маскировка: ", "Masking: ");
+        DICT.put("Письма будут выглядеть как обычные фразы: «Инженер отправил новый отчёт». Собеседнику нужна новая ссылка-приглашение — в ней передаются словарь и seed.",
+                "Messages will look like ordinary phrases. The other side needs a fresh invite link — it carries the word list and seed.");
+        DICT.put("Маскировка включена — отправьте собеседнику новую ссылку-приглашение",
+                "Masking on — send the invite link again so the other side gets the dictionary");
+        DICT.put("В ссылку также входит набор слов для маскировки.",
+                "The link also carries the word list for masking.");
+        DICT.put("Не удалось замаскировать письмо", "Could not mask the message");
+        DICT.put("Ссылка скопирована — откройте её в DevMail",
+                "Link copied — open it in DevMail");
+        DICT.put("Ссылка скопирована", "Link copied");
+        DICT.put("Новых писем нет", "No new mail");
+        DICT.put("Не удалось замаскировать письмо", "Could not mask the message");
     }
 
     public static void init(Context c) {

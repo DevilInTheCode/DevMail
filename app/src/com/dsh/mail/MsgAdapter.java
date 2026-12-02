@@ -409,6 +409,9 @@ public class MsgAdapter extends BaseAdapter {
             }
         }
         text = Quoted.style(ctx, text);
+        // Ссылки-приглашения devmail:// штатный Linkify не распознаёт —
+        // размечаем их сами, иначе тап по ссылке ничего не делает.
+        text = InviteLinks.apply(ctx, body, text);
         body.setText(text);
         if (needle.length() > 0) highlightWord(body);
         boolean hasAtts = atts.get(m.id) != null && !atts.get(m.id).isEmpty();
@@ -417,7 +420,8 @@ public class MsgAdapter extends BaseAdapter {
                 ? View.GONE : View.VISIBLE);
         body.setBackgroundResource(needle.length() == 0 && highlightId != 0 && m.id == highlightId
                 ? R.drawable.hl_bg : 0);
-        body.setMovementMethod(text instanceof Spanned ? LinkMovementMethod.getInstance() : null);
+        body.setMovementMethod(body.getMovementMethod() != null ? body.getMovementMethod()
+                : (text instanceof Spanned ? LinkMovementMethod.getInstance() : null));
         bindAttachments(v, m);
         TextView meta = (TextView) v.findViewById(R.id.meta);
         meta.setText(Ui.timeShort(m.date));

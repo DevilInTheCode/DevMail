@@ -499,6 +499,74 @@ public class ChatActivity extends Activity {
             status.setText(L.t("Ключ есть, шифрование выключено — письма уходят как обычные."));
         }
 
+        // Маскировка: раскрывающийся список наборов слов. Включённая
+        // маскировка работает только вместе с шифрованием, а собеседнику
+        // нужна свежая ссылка — в ней едут номер набора и seed.
+        final android.widget.Switch maskSw =
+                (android.widget.Switch) v.findViewById(R.id.encMaskSwitch);
+        final android.widget.Spinner maskSpin =
+                (android.widget.Spinner) v.findViewById(R.id.encMaskDict);
+        final TextView maskHint = (TextView) v.findViewById(R.id.encMaskHint);
+        final String[] maskNames = {
+                L.t("Русские рабочие фразы"),
+                L.t("Русские фразы природа"),
+                L.t("English work words"),
+                L.t("English nature words")};
+        maskSw.setText(L.t("Использовать маскировку"));
+        android.widget.ArrayAdapter<String> maskAd = new android.widget.ArrayAdapter<String>(
+                this, android.R.layout.simple_spinner_item, maskNames);
+        maskAd.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        maskSpin.setAdapter(maskAd);
+        final int maskNow = db.maskDict(threadKey);
+        maskSw.setChecked(maskNow >= 1);
+        maskSpin.setVisibility(maskNow >= 1 ? View.VISIBLE : View.GONE);
+        maskHint.setVisibility(maskNow >= 1 ? View.VISIBLE : View.GONE);
+        if (maskNow >= 1) maskSpin.setSelection(Math.min(maskNow, 4) - 1, false);
+        maskHint.setText(L.t("Письма будут выглядеть как обычные фразы: «Инженер отправил новый отчёт». Собеседнику нужна новая ссылка-приглашение — в ней передаются словарь и seed."));
+        if (maskNow >= 1) {
+            status.setText(status.getText() + "\n" + L.t("Маскировка: ")
+                    + maskNames[Math.min(maskNow, 4) - 1]);
+        }
+        maskSw.setOnCheckedChangeListener((btn, checked) -> {
+            if (checked) {
+                if (db.chatKey(threadKey) == null) {
+                    btn.setChecked(false);
+                    Toast.makeText(this, L.t("Сначала обменяйтесь ключами: QR-код или ссылка"),
+                            Toast.LENGTH_LONG).show();
+                    return;
+                }
+                int pick = maskSpin.getSelectedItemPosition() + 1;
+                if (pick < 1) pick = 1;
+                db.setMask(threadKey, pick, null);
+                maskSpin.setVisibility(View.VISIBLE);
+                maskHint.setVisibility(View.VISIBLE);
+                maskSpin.setSelection(pick - 1, false);
+                Toast.makeText(this, L.t("Маскировка включена — отправьте собеседнику новую ссылку-приглашение"),
+                        Toast.LENGTH_LONG).show();
+            } else {
+                db.setMask(threadKey, 0, null);
+                maskSpin.setVisibility(View.GONE);
+                maskHint.setVisibility(View.GONE);
+                Toast.makeText(this, L.t("Маскировка выключена"), Toast.LENGTH_SHORT).show();
+            }
+            applyEncUi();
+        });
+        maskSpin.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
+            @Override
+            public void onItemSelected(android.widget.AdapterView<?> parent, View view,
+                                       int position, long id) {
+                // Программный setSelection не должен перегенерировать seed:
+                // иначе уже отправленная ссылка перестанет подходить.
+                if (maskSw.isChecked() && db.maskDict(threadKey) != position + 1) {
+                    db.setMask(threadKey, position + 1, null);
+                }
+            }
+
+            @Override
+            public void onNothingSelected(android.widget.AdapterView<?> parent) {
+            }
+        });
+
         TextView qr = (TextView) v.findViewById(R.id.encQr);
         qr.setText(L.t("Показать мой QR-код"));
         qr.setOnClickListener(x -> {
@@ -555,6 +623,8 @@ public class ChatActivity extends Activity {
         i.putExtra("email", email);
         i.putExtra("key", key);
         i.putExtra("name", peerName);
+        i.putExtra("mask", db.maskDict(threadKey));
+        i.putExtra("seed", db.maskSeed(threadKey));
         if (mk != null) {
             i.putExtra("mb", mk[0]);
             i.putExtra("me", mk[1]);
@@ -570,8 +640,14 @@ public class ChatActivity extends Activity {
         }
         String key = ensureKey();
         String[] mk = db.ensureMarkers(threadKey);
+        int maskId = db.maskDict(threadKey);
+        String maskSeed = db.maskSeed(threadKey);
         String link = mk == null ? E2E.inviteUri(email, key)
                 : E2E.inviteUri(email, key, mk[0], mk[1]);
+        if (maskId >= 1 && maskSeed != null) {
+            link = E2E.inviteUri(email, key, mk == null ? null : mk[0],
+                    mk == null ? null : mk[1], maskId, maskSeed);
+        }
         Intent send = new Intent(Intent.ACTION_SEND);
         send.setType("text/plain");
         send.putExtra(Intent.EXTRA_SUBJECT, L.t("Ключ шифрования DevMail"));
@@ -1490,6 +1566,19 @@ public class ChatActivity extends Activity {
         } else {
             db.setChatMarkers(thk, null, null);
         }
+        // Набор слов и seed маскировки приходят в той же ссылке. Старое
+        // приглашение без них выключает маскировку: иначе свой словарь
+        // не совпадёт с чужим и письма будут выглядеть мусором.
+        int mask = 0;
+        String seed = null;
+        if (inv != null && inv.length > 5 && inv[4] != null) {
+            try {
+                mask = Integer.parseInt(inv[4].trim());
+            } catch (Exception ignored) {
+            }
+            seed = inv[5];
+        }
+        db.setMask(thk, mask, seed);
     }
 
     // ---------- файлы диалога: сохранить в Downloads и поделиться ----------

@@ -45,6 +45,9 @@ import javax.mail.internet.MimeUtility;
 public final class MailService {
 
     private static final String TAG = "Mail";
+    /** Допуск на расхождение часов: письма не старше этого не считаем «до установки». */
+    private static final long SYNC_SKEW_MS = 2L * 24 * 60 * 60 * 1000;
+
     private static final int MAX_FETCH = 25;
     /** Тип папки: от него зависит, считать письмо входящим или отправленным. */
     private static final int FOLDER_INBOX = 0;
@@ -340,7 +343,9 @@ public final class MailService {
             if (knownId > 0 && !db.needsPeerRepair(knownId)) continue;
             // Старые письма (до первого запуска) не качаем и не перечитываем:
             // иначе каждый синк заново тянул годовалые письма и забивал журнал.
-            if (since > 0 && olderThan(m, since)) {
+            // Запас в двое суток: часы сервера и телефона расходятся, и свежее
+            // письмо с чуть более ранней датой раньше навсегда пропадало.
+            if (since > 0 && olderThan(m, since - SYNC_SKEW_MS)) {
                 if (knownId == 0) r.oldSkipped++;
                 continue;
             }
@@ -593,7 +598,18 @@ public final class MailService {
         // письмо расшифруется само (Db.retryDecrypt).
         boolean enc = false;
         String encRaw = null;
-        if (E2E.looksEncrypted(body)) {
+        // Маскировка под обычные фразы: в тексте нет ни base64, ни меток.
+        // Пробуем снять её раньше, чем искать блок — иначе такие письма
+        // выглядели бы как обычная переписка (что тоже допустимо).
+        if (chatKey != null) {
+            String masked = Mask.tryDecode(chatKey, db.maskSeed(msgThread), body);
+            if (masked != null) {
+                enc = true;
+                encRaw = body;
+                body = masked;
+            }
+        }
+        if (!enc && E2E.looksEncrypted(body)) {
             enc = true;
             String[] chatMarkers = chatKey == null ? null : db.chatMarkers(msgThread);
             String mk0 = chatMarkers == null ? null : chatMarkers[0];
@@ -621,6 +637,12 @@ public final class MailService {
                 encRaw = body;
                 body = "\uD83D\uDD12 " + L.t("Зашифрованное сообщение");
             }
+        }
+        if (!enc && encRaw == null && chatKey == null && Mask.isMaskLike(body)) {
+            // Ключа ещё нет, но текст целиком состоит из слов наших словарей.
+            // Прячем его в enc_raw: после приглашения Db.retryDecrypt снимет
+            // маскировку, а до тех пор письмо выглядит обычным текстом.
+            encRaw = body;
         }
 
         String snippet = body.replace('\n', ' ').replace('\r', ' ').replaceAll("\\s+", " ");
@@ -1096,12 +1118,20 @@ public final class MailService {
                     tmpContainers.add(box);
                 }
             }
-            String[] mk = db.chatMarkers(threadForKey);
-            if (mk == null) mk = db.ensureMarkers(threadForKey);
-            String block = mk == null ? E2E.encryptBlock(cryptKey, full)
-                    : E2E.encryptBlock(cryptKey, full, mk[0], mk[1]);
-            if (block == null) throw new Exception(L.t("Не удалось зашифровать письмо"));
-            wire = block;
+            int maskId = db.maskDict(threadForKey);
+            String maskSeed = db.maskSeed(threadForKey);
+            if (maskId >= 1 && maskId <= Mask.IDS.length && maskSeed != null) {
+                String masked = Mask.encode(cryptKey, maskId, maskSeed, full);
+                if (masked == null) throw new Exception(L.t("Не удалось замаскировать письмо"));
+                wire = masked;
+            } else {
+                String[] mk = db.chatMarkers(threadForKey);
+                if (mk == null) mk = db.ensureMarkers(threadForKey);
+                String block = mk == null ? E2E.encryptBlock(cryptKey, full)
+                        : E2E.encryptBlock(cryptKey, full, mk[0], mk[1]);
+                if (block == null) throw new Exception(L.t("Не удалось зашифровать письмо"));
+                wire = block;
+            }
             enc = true;
         }
 
