@@ -536,6 +536,11 @@ public final class L {
                 "Link copied — open it in DevMail");
         DICT.put("Ссылка скопирована", "Link copied");
         DICT.put("Новых писем нет", "No new mail");
+        DICT.put("HTML-письмо с тепловой картой", "HTML email with heat map");
+        DICT.put("Письмо будет выглядеть как деловой отчёт с цветной тепловой картой. Ключ у собеседника уже есть — новая ссылка не нужна.",
+                "The message will look like a business report with a colour heat map. The other side already has the key — no new link is needed.");
+        DICT.put("Письмо не влезло в тепловую карту — отправлено обычным шифрованным блоком",
+                "Message did not fit into the heat map — sent as a regular encrypted block");
         DICT.put("Не удалось замаскировать письмо", "Could not mask the message");
     }
 

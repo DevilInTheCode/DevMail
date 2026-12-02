@@ -511,7 +511,8 @@ public class ChatActivity extends Activity {
                 L.t("Русские рабочие фразы"),
                 L.t("Русские фразы природа"),
                 L.t("English work words"),
-                L.t("English nature words")};
+                L.t("English nature words"),
+                L.t("HTML-письмо с тепловой картой")};
         maskSw.setText(L.t("Использовать маскировку"));
         android.widget.ArrayAdapter<String> maskAd = new android.widget.ArrayAdapter<String>(
                 this, android.R.layout.simple_spinner_item, maskNames);
@@ -521,11 +522,13 @@ public class ChatActivity extends Activity {
         maskSw.setChecked(maskNow >= 1);
         maskSpin.setVisibility(maskNow >= 1 ? View.VISIBLE : View.GONE);
         maskHint.setVisibility(maskNow >= 1 ? View.VISIBLE : View.GONE);
-        if (maskNow >= 1) maskSpin.setSelection(Math.min(maskNow, 4) - 1, false);
-        maskHint.setText(L.t("Письма будут выглядеть как обычные фразы: «Инженер отправил новый отчёт». Собеседнику нужна новая ссылка-приглашение — в ней передаются словарь и seed."));
+        if (maskNow >= 1) {
+            maskSpin.setSelection(Math.min(maskNow, maskNames.length) - 1, false);
+        }
+        maskHint.setText(maskHintText(maskNow));
         if (maskNow >= 1) {
             status.setText(status.getText() + "\n" + L.t("Маскировка: ")
-                    + maskNames[Math.min(maskNow, 4) - 1]);
+                    + maskNames[Math.min(maskNow, maskNames.length) - 1]);
         }
         maskSw.setOnCheckedChangeListener((btn, checked) -> {
             if (checked) {
@@ -541,6 +544,7 @@ public class ChatActivity extends Activity {
                 maskSpin.setVisibility(View.VISIBLE);
                 maskHint.setVisibility(View.VISIBLE);
                 maskSpin.setSelection(pick - 1, false);
+                maskHint.setText(maskHintText(pick));
                 Toast.makeText(this, L.t("Маскировка включена — отправьте собеседнику новую ссылку-приглашение"),
                         Toast.LENGTH_LONG).show();
             } else {
@@ -559,6 +563,7 @@ public class ChatActivity extends Activity {
                 // иначе уже отправленная ссылка перестанет подходить.
                 if (maskSw.isChecked() && db.maskDict(threadKey) != position + 1) {
                     db.setMask(threadKey, position + 1, null);
+                    maskHint.setText(maskHintText(position + 1));
                 }
             }
 
@@ -609,6 +614,17 @@ public class ChatActivity extends Activity {
                 .setNegativeButton(L.t("Закрыть"), null)
                 .create();
         encDialog.show();
+    }
+
+    /** Подсказка под списком маскировки зависит от выбранного способа. */
+    private String maskHintText(int dict) {
+        if (dict == Mask.HTML) {
+            return L.t("Письмо будет выглядеть как деловой отчёт с цветной тепловой "
+                    + "картой. Ключ у собеседника уже есть — новая ссылка не нужна.");
+        }
+        return L.t("Письма будут выглядеть как обычные фразы: «Инженер отправил новый "
+                + "отчёт». Собеседнику нужна новая ссылка-приглашение — в ней передаются "
+                + "словарь и seed.");
     }
 
     private void showMyQr() {

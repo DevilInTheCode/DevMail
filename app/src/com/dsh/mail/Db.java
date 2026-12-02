@@ -1131,7 +1131,11 @@ public class Db extends SQLiteOpenHelper {
         for (int i = 0; i < ids.size(); i++) {
             String plain = E2E.decryptBlock(key, raws.get(i));
             if (plain == null || plain.length() == 0) {
-                // Письмо могло быть не в base64-блоке, а замаскировано фразами.
+                // Письмо могло быть не в base64-блоке, а замаскировано
+                // тепловой картой в HTML или фразами.
+                plain = Mask.tryDecodeHtml(key, raws.get(i));
+            }
+            if (plain == null || plain.length() == 0) {
                 plain = Mask.tryDecode(key, seed, raws.get(i));
             }
             if (plain == null || plain.length() == 0) continue;

@@ -239,9 +239,6 @@ public class MainActivity extends Activity {
         TextView upd = (TextView) findViewById(R.id.btnCheckUpdates);
         upd.setText(L.t("Проверить обновления"));
         upd.setOnClickListener(v -> Updater.check(this, false));
-        TextView inviteInfo = (TextView) findViewById(R.id.btnInviteLinks);
-        inviteInfo.setText(L.t("Ссылки-приглашения"));
-        inviteInfo.setOnClickListener(v -> showInviteLinks());
 
         tabChats = (TextView) findViewById(R.id.tabChats);
         tabSettings = (TextView) findViewById(R.id.tabSettings);
@@ -494,39 +491,6 @@ public class MainActivity extends Activity {
                             d.dismiss();
                         })
                 .setNegativeButton(L.t("Отмена"), null)
-                .show();
-    }
-
-    /** Что за ссылки-приглашения и как убедиться, что система их отдаёт DevMail. */
-    private void showInviteLinks() {
-        final String test = E2E.inviteUri("test@example.com", E2E.newKey(), null, null)
-                + "&test=1";
-        android.content.pm.ResolveInfo ri = getPackageManager().resolveActivity(
-                new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(test)), 0);
-        String handler = ri == null ? L.t("не найден")
-                : String.valueOf(ri.activityInfo.packageName);
-        new AlertDialog.Builder(this)
-                .setTitle(L.t("Ссылки-приглашения"))
-                .setMessage(L.t("Ключ шифрования передаётся ссылкой "
-                        + "devmail://invite?email=…&key=… или qmail://invite?…\n\n"
-                        + "В настройках Android «Открывать по умолчанию» эти ссылки не показываются: "
-                        + "там перечислены только http(s)-сайты. Для собственного формата это нормально — "
-                        + "обработчик всё равно зарегистрирован в приложении.\n\n"
-                        + "Обработчик сейчас: ") + handler)
-                .setPositiveButton(L.t("Проверить"), (d, w) -> {
-                    try {
-                        startActivity(new Intent(Intent.ACTION_VIEW,
-                                android.net.Uri.parse(test)));
-                    } catch (Exception e) {
-                        Toast.makeText(this, L.t("Система не открыла ссылку"),
-                                Toast.LENGTH_LONG).show();
-                    }
-                })
-                .setNeutralButton(L.t("Скопировать адрес"), (d, w) -> {
-                    Ui.copy(this, test);
-                    Toast.makeText(this, L.t("Ссылка скопирована"), Toast.LENGTH_SHORT).show();
-                })
-                .setNegativeButton(L.t("Закрыть"), null)
                 .show();
     }
 

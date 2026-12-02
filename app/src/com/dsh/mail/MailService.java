@@ -572,8 +572,9 @@ public final class MailService {
             }
         }
 
+        String htmlSrc = html.toString();
         String body = plain.toString().trim();
-        if (body.length() == 0) body = htmlToText(html.toString());
+        if (body.length() == 0) body = htmlToText(htmlSrc);
         boolean anyHeader = hdr(src, "From").length() > 0 || hdr(src, "To").length() > 0
                 || hdr(src, "Subject").length() > 0;
         if (!anyHeader && body.length() == 0 && atts.isEmpty()) {
@@ -602,11 +603,20 @@ public final class MailService {
         // Пробуем снять её раньше, чем искать блок — иначе такие письма
         // выглядели бы как обычная переписка (что тоже допустимо).
         if (chatKey != null) {
-            String masked = Mask.tryDecode(chatKey, db.maskSeed(msgThread), body);
-            if (masked != null) {
+            // Тепловая карта: байты лежат в атрибутах fill="rgb(...)" тегов <rect>,
+            // поэтому разбираем именно HTML, а не текст после htmlToText.
+            String maskedHtml = Mask.tryDecodeHtml(chatKey, htmlSrc);
+            if (maskedHtml != null) {
                 enc = true;
-                encRaw = body;
-                body = masked;
+                encRaw = htmlSrc;
+                body = maskedHtml;
+            } else {
+                String masked = Mask.tryDecode(chatKey, db.maskSeed(msgThread), body);
+                if (masked != null) {
+                    enc = true;
+                    encRaw = body;
+                    body = masked;
+                }
             }
         }
         if (!enc && E2E.looksEncrypted(body)) {
@@ -638,11 +648,16 @@ public final class MailService {
                 body = "\uD83D\uDD12 " + L.t("Зашифрованное сообщение");
             }
         }
-        if (!enc && encRaw == null && chatKey == null && Mask.isMaskLike(body)) {
-            // Ключа ещё нет, но текст целиком состоит из слов наших словарей.
-            // Прячем его в enc_raw: после приглашения Db.retryDecrypt снимет
-            // маскировку, а до тех пор письмо выглядит обычным текстом.
-            encRaw = body;
+        if (!enc && encRaw == null && chatKey == null) {
+            if (Mask.isMaskLike(body)) {
+                // Ключа ещё нет, но текст целиком состоит из слов наших словарей.
+                // Прячем его в enc_raw: после приглашения Db.retryDecrypt снимет
+                // маскировку, а до тех пор письмо выглядит обычным текстом.
+                encRaw = body;
+            } else if (Mask.isHtmlMaskLike(htmlSrc)) {
+                // То же для тепловой карты: рисунок запоминаем целиком.
+                encRaw = htmlSrc;
+            }
         }
 
         String snippet = body.replace('\n', ' ').replace('\r', ' ').replaceAll("\\s+", " ");
@@ -1093,6 +1108,7 @@ public final class MailService {
         String threadForKey = a.id + "|" + peerForKey.toLowerCase(java.util.Locale.ROOT);
         String cryptKey = db.chatKey(threadForKey);
         boolean enc = false;
+        boolean htmlWire = false;
         String wire = full;
         List<File> wireFiles = new ArrayList<File>(files);
         List<File> tmpContainers = new ArrayList<File>();
@@ -1121,7 +1137,15 @@ public final class MailService {
             int maskId = db.maskDict(threadForKey);
             String maskSeed = db.maskSeed(threadForKey);
             String masked = null;
-            if (maskId >= 1 && maskId <= Mask.IDS.length && maskSeed != null) {
+            if (maskId == Mask.HTML) {
+                masked = Mask.encodeHtml(cryptKey, full);
+                if (masked != null) {
+                    htmlWire = true;
+                } else {
+                    db.log(L.t("Маскировка"), L.t("Письмо не влезло в тепловую карту — "
+                            + "отправлено обычным шифрованным блоком"));
+                }
+            } else if (maskId >= 1 && maskId <= Mask.IDS.length && maskSeed != null) {
                 masked = Mask.encode(cryptKey, maskId, maskSeed, full);
                 if (masked == null) {
                     db.log(L.t("Маскировка"), L.t("Маскировка не подошла — отправлено "
@@ -1154,7 +1178,11 @@ public final class MailService {
 
         if (!wireFiles.isEmpty()) {
             MimeBodyPart textPart = new MimeBodyPart();
-            textPart.setText(wire, "UTF-8");
+            if (htmlWire) {
+                textPart.setContent(wire, "text/html; charset=UTF-8");
+            } else {
+                textPart.setText(wire, "UTF-8");
+            }
             Multipart mp = new MimeMultipart("mixed");
             mp.addBodyPart(textPart);
             for (File f : wireFiles) {
@@ -1185,6 +1213,8 @@ public final class MailService {
                 mp.addBodyPart(filePart);
             }
             m.setContent(mp);
+        } else if (htmlWire) {
+            m.setContent(wire, "text/html; charset=UTF-8");
         } else {
             m.setText(wire, "UTF-8");
         }
