@@ -41,6 +41,8 @@ final class Mask {
 
     private static final int HEADER = 5;
     private static final int MIN_TOKENS = 20;
+    /** Предел длины замаскированного текста (символов). */
+    private static final int MAX_TEXT = 80000;
 
     private static final Map<String, Shuffled> CACHE = new HashMap<String, Shuffled>();
     private static final Map<Integer, Map<String, Integer>> RAW = new HashMap<Integer, Map<String, Integer>>();
@@ -137,6 +139,10 @@ final class Mask {
             sb.append(line);
             sentences++;
             if (sentences >= nextPara) nextPara = sentences + 4 + rnd.nextInt(2);
+            // Фразы занимают примерно в десять раз больше места, чем
+            // шифротекст. Слишком длинное письмо сервер не пропустит —
+            // пусть отправитель откатится к обычному base64-блоку.
+            if (sb.length() > MAX_TEXT) return null;
         }
         return sb.toString();
     }

@@ -1120,9 +1120,15 @@ public final class MailService {
             }
             int maskId = db.maskDict(threadForKey);
             String maskSeed = db.maskSeed(threadForKey);
+            String masked = null;
             if (maskId >= 1 && maskId <= Mask.IDS.length && maskSeed != null) {
-                String masked = Mask.encode(cryptKey, maskId, maskSeed, full);
-                if (masked == null) throw new Exception(L.t("Не удалось замаскировать письмо"));
+                masked = Mask.encode(cryptKey, maskId, maskSeed, full);
+                if (masked == null) {
+                    db.log(L.t("Маскировка"), L.t("Маскировка не подошла — отправлено "
+                            + "обычным шифрованным блоком"));
+                }
+            }
+            if (masked != null) {
                 wire = masked;
             } else {
                 String[] mk = db.chatMarkers(threadForKey);
