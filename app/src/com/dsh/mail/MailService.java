@@ -373,15 +373,38 @@ public final class MailService {
         if (folderName.equalsIgnoreCase(r.inbox)) r.inboxTotal = total;
         if (total <= 0) return;
 
-        int start = Math.max(1, total - MAX_FETCH + 1);
-        Message[] msgs = f.getMessages(start, total);
+        UIDFolder uf = (UIDFolder) f;
+        // Инкрементальная синхронизация: помним последний UID папки и просим
+        // только то, что пришло после него. Иначе каждый раз тянулись
+        // конверты последних 25 писем — на медленной сети это и вешало ящик.
+        long validity = 0;
+        try {
+            validity = uf.getUIDValidity();
+        } catch (Exception ignored) {
+        }
+        SharedPreferences sp = ctx.getSharedPreferences("sync", Context.MODE_PRIVATE);
+        String prefUid = "uid:" + a.id + ":" + folderName;
+        String prefVal = prefUid + ":v";
+        long lastUid = sp.getLong(prefUid, 0);
+        long savedVal = sp.getLong(prefVal, 0);
+        if (validity != 0 && savedVal != 0 && validity != savedVal) lastUid = 0;
+        boolean incremental = lastUid > 0;
+        Message[] msgs;
+        if (incremental) {
+            msgs = uf.getMessagesByUID(lastUid + 1, UIDFolder.LASTUID);
+        } else {
+            int start = Math.max(1, total - MAX_FETCH + 1);
+            msgs = f.getMessages(start, total);
+        }
         FetchProfile fp = new FetchProfile();
         fp.add(FetchProfile.Item.ENVELOPE);
         fp.add(FetchProfile.Item.FLAGS);
         f.fetch(msgs, fp);
-        UIDFolder uf = (UIDFolder) f;
-        log(db, quiet, L.t("Папка"), folderName + L.t(": писем ") + total + L.t(", читаю ") + (total - start + 1));
+        log(db, quiet, L.t("Папка"), folderName + L.t(": писем ") + total
+                + (incremental ? L.t(", новых UID: ") + msgs.length : L.t(", читаю ") + msgs.length));
         int logged = 0;
+        boolean anyFail = false;
+        long maxUid = lastUid;
         for (Message m : msgs) {
             long uid = 0;
             try {
@@ -389,6 +412,7 @@ public final class MailService {
             } catch (Exception ignored) {
             }
             if (uid <= 0) continue;
+            if (uid > maxUid) maxUid = uid;
             long knownId = db.messageId(a.id, folderName, uid);
             if (knownId > 0 && !db.needsPeerRepair(knownId)) continue;
             // Старые письма (до первого запуска) не качаем и не перечитываем:
@@ -406,7 +430,17 @@ public final class MailService {
                     if (repair) r.repaired++;
                     else r.added++;
                 }
+                // Небольшая пауза между скачиваниями: почтовые сервисы
+                // ограничивают частоту запросов, без неё синхронизация
+                // упиралась в лимит и «висела».
+                try {
+                    Thread.sleep(220);
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
             } catch (Exception e) {
+                anyFail = true;
                 r.failed++;
                 if (r.sampleError.length() == 0) {
                     r.sampleError = e.getClass().getSimpleName() + ": " + e.getMessage();
@@ -418,6 +452,11 @@ public final class MailService {
                             + ": " + e.getMessage());
                 }
             }
+        }
+        if (!anyFail && maxUid > lastUid) {
+            sp.edit().putLong(prefUid, maxUid).putLong(prefVal, validity).apply();
+        } else if (validity != 0 && savedVal != validity) {
+            sp.edit().putLong(prefVal, validity).apply();
         }
         log(db, quiet, L.t("Прочитано"), folderName + L.t(": новых ") + r.added
                 + (r.repaired > 0 ? L.t(", исправлено ") + r.repaired : "")

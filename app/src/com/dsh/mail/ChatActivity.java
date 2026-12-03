@@ -2222,6 +2222,10 @@ public class ChatActivity extends Activity {
         labels.add(L.t("Ответить")); ids.add(0);
         labels.add(L.t("Переслать")); ids.add(1);
         labels.add(L.t("Копировать текст")); ids.add(2);
+        labels.add(L.t("Выделить и копировать")); ids.add(6);
+        if (m.html != null && m.html.trim().length() > 0) {
+            labels.add(L.t("Просмотреть HTML")); ids.add(7);
+        }
         if (!m.outgoing) { labels.add(L.t("Отметить непрочитанным")); ids.add(3); }
         final boolean withAtts = m.hasAttach && !db.attachments(m.id).isEmpty();
         if (withAtts) { labels.add(L.t("Вложения")); ids.add(5); }
@@ -2251,6 +2255,12 @@ public class ChatActivity extends Activity {
                         case 5:
                             showMessageAttachments(m);
                             break;
+                        case 6:
+                            openViewer(m, false);
+                            break;
+                        case 7:
+                            openViewer(m, true);
+                            break;
                     }
                 })
                 .setNegativeButton(L.t("Отмена"), null)
@@ -2259,6 +2269,16 @@ public class ChatActivity extends Activity {
 
     private void copy(String text) {
         Ui.copy(this, text);
+    }
+
+    /** Текст целиком — выделяемым текстом, HTML — оригинальной разметкой. */
+    private void openViewer(MailMessage m, boolean asHtml) {
+        Intent i = new Intent(this, ViewerActivity.class);
+        String title = m.subject == null || m.subject.trim().isEmpty() ? L.t("Сообщение") : m.subject;
+        i.putExtra("title", title);
+        i.putExtra("text", m.body == null ? "" : m.body);
+        if (asHtml) i.putExtra("html", m.html);
+        startActivity(i);
     }
 
     private void forward(MailMessage m) {

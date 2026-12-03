@@ -548,6 +548,10 @@ public final class L {
         DICT.put("соединение отклонено", "connection refused");
         DICT.put("нет связи", "no connection");
         DICT.put("Нет связи с почтовым сервером. Проверьте интернет или VPN.", "No connection to the mail server. Check your internet or VPN.");
+        DICT.put("Выделить и копировать", "Select and copy");
+        DICT.put("Просмотреть HTML", "View HTML");
+        DICT.put("Текст скопирован", "Text copied");
+        DICT.put("новых UID: ", "new UIDs: ");
     }
 
     public static void init(Context c) {
