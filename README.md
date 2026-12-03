@@ -5,7 +5,7 @@
 непрочитанные, закрепление, свайпы, вложения, поиск и сквозное шифрование диалогов.
 Своих серверов и регистрации нет — только ваши почтовые ящики.
 
-Пакет `com.dsh.mail` · версия 4.5 (versionCode 57) · Android 8.0+ (API 26), targetSdk 35 ·
+Пакет `com.dsh.mail` · версия 4.6 (versionCode 58) · Android 8.0+ (API 26), targetSdk 35 ·
 Java + платформенный Android, без AndroidX и Kotlin.
 
 **Установка:** скачайте `DevMail.apk` из [Releases](https://github.com/DevilInTheCode/DevMail/releases/latest)

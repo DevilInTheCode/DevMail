@@ -115,15 +115,65 @@ public final class MailService {
         if (a.imapHost == null || a.imapHost.trim().isEmpty()) {
             throw new Exception(L.t("не задан IMAP-сервер"));
         }
+        try {
+            return connectStore(a, a.imapPort, a.imapSsl);
+        } catch (Exception e) {
+            // Порт 993 иногда режет мобильный оператор или корпоративный
+            // Wi-Fi. У Gmail и Mail.ru есть тот же IMAP на 143 со STARTTLS —
+            // пробуем его, прежде чем показывать ошибку.
+            if (a.imapSsl && a.imapPort == 993 && isNetworkError(e)) {
+                try {
+                    return connectStore(a, 143, false);
+                } catch (Exception alt) {
+                    e.addSuppressed(alt);
+                }
+            }
+            throw e;
+        }
+    }
+
+    private static Store connectStore(Account a, int port, boolean ssl) throws Exception {
         Session s = Session.getInstance(props(a));
         Store store;
         try {
-            store = s.getStore(a.imapSsl ? "imaps" : "imap");
+            store = s.getStore(ssl ? "imaps" : "imap");
         } catch (javax.mail.NoSuchProviderException e) {
-            store = a.imapSsl ? new IMAPSSLStore(s, null) : new IMAPStore(s, null);
+            store = ssl ? new IMAPSSLStore(s, null) : new IMAPStore(s, null);
         }
-        store.connect(a.imapHost.trim(), a.imapPort, a.username, a.password);
+        store.connect(a.imapHost.trim(), port, a.username, a.password);
         return store;
+    }
+
+    /** Сетевые сбои: их не показываем простынёй стека, они лечатся повтором. */
+    public static boolean isNetworkError(Throwable t) {
+        for (Throwable c = t; c != null; c = c.getCause()) {
+            if (c instanceof java.net.SocketTimeoutException
+                    || c instanceof java.net.UnknownHostException
+                    || c instanceof java.net.ConnectException
+                    || c instanceof java.net.NoRouteToHostException
+                    || c instanceof java.net.PortUnreachableException) {
+                return true;
+            }
+            String n = c.getClass().getName();
+            if ("com.sun.mail.util.MailConnectException".equals(n)) return true;
+        }
+        return false;
+    }
+
+    /** Короткая понятная причина вместо стека. */
+    public static String netHint(Account a, Throwable t) {
+        String why = L.t("нет связи");
+        for (Throwable c = t; c != null; c = c.getCause()) {
+            if (c instanceof java.net.SocketTimeoutException) {
+                why = L.t("таймаут подключения");
+            } else if (c instanceof java.net.UnknownHostException) {
+                why = L.t("сервер не найден");
+            } else if (c instanceof java.net.ConnectException
+                    || c instanceof java.net.NoRouteToHostException) {
+                why = L.t("соединение отклонено");
+            }
+        }
+        return a.email + " (" + a.imapHost + ":" + a.imapPort + ") — " + why;
     }
 
     /** Проверка настроек: возвращает null при успехе, иначе текст ошибки. */

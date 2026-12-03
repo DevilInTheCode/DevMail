@@ -55,6 +55,7 @@ public class MainActivity extends Activity {
     private TextView tabSettings;
     private int tab;
     private boolean syncing;
+    private long lastNetWarn;
     /** Свайп пришёл во время синхронизации — повторить после неё. */
     private boolean pendingSync;
     private View searchBar;
@@ -1305,6 +1306,7 @@ public class MainActivity extends Activity {
         new Thread(() -> {
             try {
             final StringBuilder errors = new StringBuilder();
+            final StringBuilder net = new StringBuilder();
             final StringBuilder details = new StringBuilder();
             int added = 0;
             for (Account a : accs) {
@@ -1328,9 +1330,18 @@ public class MainActivity extends Activity {
                         if (!isFinishing()) reload();
                     });
                 } catch (Throwable e) {
-                    final String report = crashReport(a.email, e);
-                    db.log(L.t("Сбой синхронизации"), report);
-                    errors.append(report).append('\n');
+                    if (MailService.isNetworkError(e)) {
+                        // Сеть/порт недоступны — это не падение и не повод
+                        // показывать простыню стека: короткая строка в журнал
+                        // и одно ненавязчивое предупреждение.
+                        String line = MailService.netHint(a, e);
+                        net.append(line).append('\n');
+                        db.log(L.t("Нет связи"), line);
+                    } else {
+                        final String report = crashReport(a.email, e);
+                        db.log(L.t("Сбой синхронизации"), report);
+                        errors.append(report).append('\n');
+                    }
                 }
             }
             final int fAdded = added;
@@ -1353,6 +1364,16 @@ public class MainActivity extends Activity {
                             .setPositiveButton(L.t("Ок"), null)
                             .setNeutralButton(L.t("Скопировать"), (d, w) -> Ui.copy(MainActivity.this, report))
                             .show();
+                } else if (net.length() > 0) {
+                    // Не чаще раза в 5 минут, иначе автосинхронизация будет
+                    // повторять тост при каждом заходе в приложение.
+                    long now = System.currentTimeMillis();
+                    if (now - lastNetWarn > 5 * 60 * 1000L) {
+                        lastNetWarn = now;
+                        Toast.makeText(MainActivity.this,
+                                L.t("Нет связи с почтовым сервером. Проверьте интернет или VPN."),
+                                Toast.LENGTH_LONG).show();
+                    }
                 } else if (fAdded > 0) {
                     Toast.makeText(MainActivity.this, L.t("Новых писем: ") + fAdded, Toast.LENGTH_SHORT).show();
                 } else if (fromPull) {

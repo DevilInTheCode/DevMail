@@ -57,14 +57,18 @@ final class Mask {
 
     private static final int HEADER = 5;
     private static final int MIN_TOKENS = 20;
-    /** Предел длины замаскированного текста (символов). */
-    private static final int MAX_TEXT = 80000;
+    /** Предел длины замаскированного текста (символов) — до 5 МБ письма. */
+    private static final int MAX_TEXT = 5000000;
     /** Ширина тепловой карты в квадратиках. */
     private static final int GRID_W = 20;
     private static final int CELL = 14;
     private static final int GAP = 2;
-    /** Больше двух килобайт шифротекста в HTML-письмо не влезает по лимитам почты. */
-    private static final int HTML_MAX_CIPHER = 2200;
+    /**
+     * Тепловая карта ограничена размером письма, а не текстом: примерно
+     * 180 КБ шифротекста дают HTML около 5 МБ — это уже предел почтовых
+     * сервисов. Всё, что больше, уходит обычным шифрованным блоком.
+     */
+    private static final int HTML_MAX_CIPHER = 180000;
     private static final Pattern RECT_RGB = Pattern.compile(
             "<rect\\b[^>]*fill\\s*=\\s*[\"']rgb\\(\\s*(\\d{1,3})\\s*,\\s*(\\d{1,3})\\s*,"
                     + "\\s*(\\d{1,3})\\s*\\)[\"']",
@@ -205,10 +209,23 @@ final class Mask {
         if (plain == null) return null;
         byte[] cipher = E2E.encryptBytes(key, plain.getBytes(StandardCharsets.UTF_8));
         if (cipher == null || cipher.length == 0 || cipher.length > HTML_MAX_CIPHER) return null;
-        byte[] data = new byte[2 + cipher.length];
-        data[0] = (byte) (cipher.length >>> 8);
-        data[1] = (byte) cipher.length;
-        System.arraycopy(cipher, 0, data, 2, cipher.length);
+        // Заголовок длины: 2 байта для коротких писем (совместимо с 4.4)
+        // и 8-байтовая метка 0xFF 0xFE + 4 байта для больших тепловых карт.
+        int len = cipher.length;
+        int head = len <= 65500 ? 2 : 6;
+        byte[] data = new byte[head + len];
+        if (head == 2) {
+            data[0] = (byte) (len >>> 8);
+            data[1] = (byte) len;
+        } else {
+            data[0] = (byte) 0xFF;
+            data[1] = (byte) 0xFE;
+            data[2] = (byte) (len >>> 24);
+            data[3] = (byte) (len >>> 16);
+            data[4] = (byte) (len >>> 8);
+            data[5] = (byte) len;
+        }
+        System.arraycopy(cipher, 0, data, head, len);
         int pad = (3 - data.length % 3) % 3;
         data = Arrays.copyOf(data, data.length + pad);
         int cells = data.length / 3;
@@ -294,9 +311,18 @@ final class Mask {
         }
         byte[] data = out.toByteArray();
         if (data.length < 3) return null;
-        int len = ((data[0] & 0xFF) << 8) | (data[1] & 0xFF);
-        if (len <= 0 || 2 + len > data.length) return null;
-        byte[] cipher = Arrays.copyOfRange(data, 2, 2 + len);
+        int off;
+        int len;
+        if (data.length >= 6 && (data[0] & 0xFF) == 0xFF && (data[1] & 0xFF) == 0xFE) {
+            len = ((data[2] & 0xFF) << 24) | ((data[3] & 0xFF) << 16)
+                    | ((data[4] & 0xFF) << 8) | (data[5] & 0xFF);
+            off = 6;
+        } else {
+            len = ((data[0] & 0xFF) << 8) | (data[1] & 0xFF);
+            off = 2;
+        }
+        if (len <= 0 || off + len > data.length) return null;
+        byte[] cipher = Arrays.copyOfRange(data, off, off + len);
         return E2E.decryptBytes(key, cipher);
     }
 
@@ -319,6 +345,7 @@ final class Mask {
         if (!first.find()) return false;
         int r = num(first.group(1));
         int g = num(first.group(2));
+        if (r == 0xFF && g == 0xFE) return true; // большой формат с 4-байтовой длиной
         int len = (r << 8) | g;
         return r >= 0 && g >= 0 && len > 0 && 2 + len <= n * 3;
     }

@@ -542,6 +542,12 @@ public final class L {
         DICT.put("Письмо не влезло в тепловую карту — отправлено обычным шифрованным блоком",
                 "Message did not fit into the heat map — sent as a regular encrypted block");
         DICT.put("Не удалось замаскировать письмо", "Could not mask the message");
+        DICT.put("Нет связи", "No connection");
+        DICT.put("таймаут подключения", "connection timed out");
+        DICT.put("сервер не найден", "server not found");
+        DICT.put("соединение отклонено", "connection refused");
+        DICT.put("нет связи", "no connection");
+        DICT.put("Нет связи с почтовым сервером. Проверьте интернет или VPN.", "No connection to the mail server. Check your internet or VPN.");
     }
 
     public static void init(Context c) {
