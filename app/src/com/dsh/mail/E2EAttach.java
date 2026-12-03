@@ -17,7 +17,7 @@ import javax.crypto.spec.GCMParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
 
 /**
- * Шифрованные вложения: файл упаковывается в контейнер {@code file_<uuid>.dat}.
+ * Шифрованные вложения: файл упаковывается в контейнер {@code file_<uuid>.txt}.
  *
  * Внутри (после расшифровки) лежит:
  * <pre>
@@ -32,20 +32,21 @@ import javax.crypto.spec.SecretKeySpec;
 public final class E2EAttach {
 
     /**
-     * Нейтральное расширение контейнера. Раньше было .bin, но часть почтовых
-     * сервисов вырезает .bin как «исполняемый» файл — письмо доходило без
-     * вложения. .dat (как winmail.dat) пропускают, а содержимое всё равно
-     * шифротекст.
+     * Контейнер выглядит как обычный текстовый файл: Mail.ru вырезает .bin и
+     * .dat, а .txt пропускает. Внутри всё равно шифротекст, просто с «безобидным»
+     * именем и типом.
      */
-    public static final String EXT = ".dat";
-    /** Старые письма до 4.8 пришли с .bin — их тоже надо узнавать. */
-    public static final String OLD_EXT = ".bin";
+    public static final String EXT = ".txt";
+    /** Настоящий MIME контейнера (только для письма; после расшифровки ставим свой). */
+    public static final String CONTAINER_MIME = "text/plain";
+    /** Старые письма до 4.9 пришли с .dat и .bin — их тоже надо узнавать. */
+    private static final java.util.regex.Pattern CONTAINER_NAME =
+            java.util.regex.Pattern.compile("^file_[0-9a-f]{32}\\.(txt|dat|bin)$",
+                    java.util.regex.Pattern.CASE_INSENSITIVE);
 
-    /** Похоже ли имя на наш шифрованный контейнер (новый или старый). */
+    /** Наш ли это шифрованный контейнер (новый или старый), а не обычный .txt. */
     public static boolean isContainer(String name) {
-        if (name == null) return false;
-        String n = name.toLowerCase(Locale.ROOT);
-        return n.endsWith(EXT) || n.endsWith(OLD_EXT);
+        return name != null && CONTAINER_NAME.matcher(name.trim()).matches();
     }
     public static final String MIME = "application/octet-stream";
     /** Больше этого имени в контейнере не бывает; защита от битых заголовков. */
@@ -70,7 +71,7 @@ public final class E2EAttach {
         }
     }
 
-    /** Имя контейнера, которое видит почтовый сервер: file_<uuid>.dat. */
+    /** Имя контейнера, которое видит почтовый сервер: file_<uuid>.txt. */
     public static String containerName() {
         return "file_" + UUID.randomUUID().toString().replace("-", "") + EXT;
     }
@@ -159,7 +160,7 @@ public final class E2EAttach {
     /**
      * Расшифровывает контейнер в отдельный файл с восстановленным именем.
      * null — если это не наш контейнер, ключ не тот или файл повреждён
-     * (тег GCM не сошёлся). В этом случае вызывающий показывает файл как .dat.
+     * (тег GCM не сошёлся). В этом случае вызывающий показывает файл как .txt.
      *
      * @param dstDir каталог, куда положить расшифрованные байты
      */

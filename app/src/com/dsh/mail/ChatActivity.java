@@ -54,6 +54,8 @@ public class ChatActivity extends Activity {
     private static final int REQ_FILE = 21;
     private static final int REQ_GALLERY = 22;
     private static final int REQ_CAMERA = 23;
+    /** Камера без EXTRA_OUTPUT: некоторые прошивки не принимают наш content://. */
+    private static final int REQ_CAMERA_PLAIN = 24;
     private static final int REQ_BG = 24;
     private static final int REQ_EXPORT = 25;
     private static final int REQ_AVATAR = 26;
@@ -1946,7 +1948,30 @@ public class ChatActivity extends Activity {
             Intent i = new Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE);
             i.putExtra(android.provider.MediaStore.EXTRA_OUTPUT, out);
             i.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            startActivityForResult(i, REQ_CAMERA);
+            // Явно показываем системный выбор камеры: на Samsung и в рабочих
+            // профилях прямой запуск иногда не находит обработчик.
+            List<android.content.pm.ResolveInfo> apps = getPackageManager()
+                    .queryIntentActivities(i, PackageManager.MATCH_DEFAULT_ONLY);
+            if (apps.isEmpty()) {
+                startPlainCamera();
+                return;
+            }
+            Intent launch = Intent.createChooser(i, L.t("Камера"));
+            try {
+                startActivityForResult(launch, REQ_CAMERA);
+            } catch (Exception e) {
+                startPlainCamera();
+            }
+        } catch (Exception e) {
+            startPlainCamera();
+        }
+    }
+
+    /** Резерв: камера без файла, снимок вернётся миниатюрой в data. */
+    private void startPlainCamera() {
+        try {
+            Intent i = new Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE);
+            startActivityForResult(Intent.createChooser(i, L.t("Камера")), REQ_CAMERA_PLAIN);
         } catch (Exception e) {
             Toast.makeText(this, L.t("Нет приложения камеры"), Toast.LENGTH_SHORT).show();
         }
@@ -1989,6 +2014,36 @@ public class ChatActivity extends Activity {
             File shot = cameraFile;
             cameraFile = null;
             if (res == RESULT_OK && shot != null && shot.length() > 0) {
+                pendingAttach.add(shot);
+                renderAttachList();
+            } else if (shot != null) {
+                shot.delete();
+            }
+            return;
+        }
+        if (req == REQ_CAMERA_PLAIN) {
+            File shot = cameraFile;
+            cameraFile = null;
+            boolean saved = false;
+            if (res == RESULT_OK && data != null && data.getExtras() != null) {
+                Object bmp = data.getExtras().get("data");
+                if (bmp instanceof Bitmap && shot != null) {
+                    FileOutputStream fo = null;
+                    try {
+                        fo = new FileOutputStream(shot);
+                        ((Bitmap) bmp).compress(Bitmap.CompressFormat.JPEG, 92, fo);
+                        fo.flush();
+                        saved = shot.length() > 0;
+                    } catch (Throwable ignored) {
+                    } finally {
+                        if (fo != null) try {
+                            fo.close();
+                        } catch (Exception ignored) {
+                        }
+                    }
+                }
+            }
+            if (saved) {
                 pendingAttach.add(shot);
                 renderAttachList();
             } else if (shot != null) {

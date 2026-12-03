@@ -133,6 +133,19 @@ public final class L {
         DICT.put("Загрузка вложения…", "Downloading attachment…");
         DICT.put("Загрузить", "Download");
         DICT.put("Автозагрузка сообщений", "Auto-download messages");
+        DICT.put("Удалять из «Отправленных» на сервере", "Delete from Sent on server");
+        DICT.put("вкл", "on");
+        DICT.put("выкл", "off");
+        DICT.put("Камера", "Camera");
+        DICT.put("Включить", "Enable");
+        DICT.put("Отправленные", "Sent");
+        DICT.put("Копия удалена с сервера: ", "Copy deleted from server: ");
+        DICT.put("Не удалось удалить копию: ", "Could not delete the copy: ");
+        DICT.put("После отправки письмо будет удалено из папки «Отправленные» на сервере. "
+                + "В приложении копия останется. Если сервер не поддерживает удаление, "
+                + "письмо останется в «Отправленных».", "After sending, the message will be deleted from the Sent folder on the server. "
+                + "The copy in the app stays. If the server does not support deletion, "
+                + "the message remains in Sent.");
         DICT.put("Подробный журнал писем", "Detailed mail log");
         DICT.put("вкл", "on");
         DICT.put("выкл", "off");

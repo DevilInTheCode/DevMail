@@ -1192,7 +1192,7 @@ public final class MailService {
 
         // Сквозное шифрование: если с получателем согласован ключ и шифрование
         // включено, в письмо уходят только шифротексты — тело и все вложения
-        // (вложения как .dat-контейнеры). Тема остаётся открытой.
+        // (вложения как .txt-контейнеры). Тема остаётся открытой.
         String peerForKey = to == null ? "" : to.trim();
         int ltKey = peerForKey.lastIndexOf('<');
         int gtKey = peerForKey.lastIndexOf('>');
@@ -1285,7 +1285,7 @@ public final class MailService {
                 if (enc) {
                     // Контейнер: нейтральный тип и бессмысленное имя, чтобы
                     // сервер не видел ни настоящего типа, ни имени файла.
-                    filePart.setHeader("Content-Type", E2EAttach.MIME + "; name=\"" + f.getName() + "\"");
+                    filePart.setHeader("Content-Type", E2EAttach.CONTAINER_MIME + "; name=\"" + f.getName() + "\"");
                     filePart.setDisposition(Part.ATTACHMENT);
                     // Имя нужно и в Content-Disposition: часть серверов/клиентов
                     // смотрит только туда и иначе показывает письмо без вложения.
@@ -1334,6 +1334,18 @@ public final class MailService {
             }
         }
 
+        if (deleteSentEnabled(ctx)) {
+            try {
+                deleteSentFromServer(a, msgid);
+                db.log(L.t("Отправленные"), L.t("Копия удалена с сервера: ") + msgid);
+            } catch (Exception e) {
+                // Письмо уже ушло; неудачное удаление не должно выглядеть как
+                // ошибка отправки — просто оставляем копию на сервере.
+                Log.w(TAG, "delete sent: " + e);
+                db.log(L.t("Отправленные"), L.t("Не удалось удалить копию: ") + describe(e));
+            }
+        }
+
         if (localId <= 0) {
             try {
                 insertSent(ctx, db, a, to, subject, text, quoteAuthor, quoteText, files, msgid, enc);
@@ -1342,6 +1354,41 @@ public final class MailService {
             }
         }
         return msgid;
+    }
+
+    public static boolean deleteSentEnabled(Context ctx) {
+        return ctx != null && ctx.getSharedPreferences("ui", Context.MODE_PRIVATE)
+                .getBoolean("del_sent", false);
+    }
+
+    /**
+     * Удаляет с сервера копию только что отправленного письма из «Отправленных».
+     * Ищем по Message-ID, поэтому сервер должен его сохранять; если не нашёл —
+     * ничего не трогаем. Best-effort: при любой ошибке копия просто остаётся.
+     */
+    private static void deleteSentFromServer(Account a, String msgid) throws Exception {
+        if (msgid == null || msgid.length() == 0) return;
+        Store store = openStore(a);
+        try {
+            Folders found = Folders.discover(store);
+            if (found.sent == null || found.sent.length() == 0) return;
+            Folder sf = store.getFolder(found.sent);
+            if (sf == null) return;
+            sf.open(Folder.READ_WRITE);
+            try {
+                Message[] hit = sf.search(new javax.mail.search.HeaderTerm("Message-ID", msgid));
+                if (hit.length == 0) return;
+                for (Message m : hit) m.setFlag(Flags.Flag.DELETED, true);
+                sf.expunge();
+            } finally {
+                close(sf);
+            }
+        } finally {
+            try {
+                store.close();
+            } catch (Exception ignored) {
+            }
+        }
     }
 
     /** Локальная копия отправленного письма (для чата и для склейки с папкой «Отправленные»). */

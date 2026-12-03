@@ -150,7 +150,9 @@ public class PullListView extends ListView {
         cancelPressed(cancel);
         cancel.recycle();
         performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
-        animate().translationY(dp(HOLD_DP)).setDuration(120).start();
+        // Список сразу возвращается на место, пока палец ещё на экране:
+        // дальше обновление идёт в фоне, а состояние видно по 🔄 у ящика.
+        animateToZero();
         if (onPull != null) onPull.onRefresh();
     }
 

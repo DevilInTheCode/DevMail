@@ -203,6 +203,12 @@
                     android:textColor="?attr/c_text" />
 
                 <TextView
+                    android:id="@+id/btnDeleteSent"
+                    style="@style/Card"
+                    android:textSize="14sp"
+                    android:textColor="?attr/c_text" />
+
+                <TextView
                     android:id="@+id/btnAddAccount"
                     style="@style/Card"
                     android:gravity="center"

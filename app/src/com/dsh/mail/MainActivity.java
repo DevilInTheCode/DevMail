@@ -139,6 +139,11 @@ public class MainActivity extends Activity {
                 public void onRefresh() {
                     pullBar.setAlpha(1f);
                     pullBar.setTranslationY(0);
+                    // Подпись «Обновление…» уже показалась — экран возвращаем
+                    // сразу, не дожидаясь отпускания пальца.
+                    pullBar.postDelayed(() -> pullBar.animate().alpha(0f)
+                            .translationY(-Ui.dp(MainActivity.this, 48))
+                            .setDuration(180).start(), 700);
                     syncNow(true);
                 }
 
@@ -292,6 +297,7 @@ public class MainActivity extends Activity {
         applyGravatarRow();
         applyLangChips();
         applyAutoDl();
+        applyDeleteSent();
         applyJournal();
         reportMigration();
         setupVersion();
@@ -402,6 +408,34 @@ public class MainActivity extends Activity {
         t.setText(L.t("Автозагрузка сообщений") + ": "
                 + AttachStore.labels()[AttachStore.level(this)]);
         t.setOnClickListener(v -> showAutoDlDialog());
+    }
+
+    /** Удалять копию отправленного письма из папки «Отправленные» на сервере. */
+    private void applyDeleteSent() {
+        TextView t = (TextView) findViewById(R.id.btnDeleteSent);
+        if (t == null) return;
+        boolean on = getSharedPreferences("ui", MODE_PRIVATE).getBoolean("del_sent", false);
+        t.setText(L.t("Удалять из «Отправленных» на сервере") + ": "
+                + L.t(on ? "вкл" : "выкл"));
+        t.setOnClickListener(v -> {
+            boolean now = getSharedPreferences("ui", MODE_PRIVATE).getBoolean("del_sent", false);
+            if (now) {
+                getSharedPreferences("ui", MODE_PRIVATE).edit().putBoolean("del_sent", false).apply();
+                applyDeleteSent();
+                return;
+            }
+            new AlertDialog.Builder(this)
+                    .setTitle(L.t("Удалять из «Отправленных» на сервере"))
+                    .setMessage(L.t("После отправки письмо будет удалено из папки «Отправленные» на сервере. "
+                            + "В приложении копия останется. Если сервер не поддерживает удаление, "
+                            + "письмо останется в «Отправленных»."))
+                    .setNegativeButton(L.t("Отмена"), null)
+                    .setPositiveButton(L.t("Включить"), (d, w) -> {
+                        getSharedPreferences("ui", MODE_PRIVATE).edit().putBoolean("del_sent", true).apply();
+                        applyDeleteSent();
+                    })
+                    .show();
+        });
     }
 
     /** Раздел «Журнал» в настройках виден только когда журнал включён тройным тапом. */

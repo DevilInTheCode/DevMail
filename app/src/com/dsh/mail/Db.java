@@ -1668,7 +1668,7 @@ public class Db extends SQLiteOpenHelper {
                         + " a.width,a.height,a.enc,m.raw_path"
                         + " FROM attachments a JOIN messages m ON a.message_id=m.id"
                         + " WHERE m.thread_key=? AND a.state=0"
-                        + " AND (a.name LIKE '%.dat' OR a.name LIKE '%.bin')",
+                        + " AND (a.name LIKE '%.txt' OR a.name LIKE '%.dat' OR a.name LIKE '%.bin')",
                 new String[]{threadKey});
         try {
             while (c.moveToNext()) {

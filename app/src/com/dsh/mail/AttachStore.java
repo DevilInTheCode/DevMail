@@ -131,7 +131,7 @@ public class AttachStore {
             MailService.refetchRaw(c, db, msg);
         }
         File src = MailService.extractPart(c, msg, a);
-        // Шифрованное вложение: байты — контейнер file_<uuid>.dat (старые .bin).
+        // Шифрованное вложение: байты — контейнер file_<uuid>.txt (старые .dat и .bin).
         // Расшифровываем и возвращаем настоящее имя/тип. Тег GCM проверяется на
         // doFinal(): не сошлось — файл чужой или битый, отдаём как обычный файл.
         String chatKey = db.chatKey(msg.threadKey);
@@ -185,7 +185,7 @@ public class AttachStore {
 
     /**
      * Возвращает имена шифрованным вложениям переписки после обмена ключом:
-     * до этого они видны как file_<uuid>.dat.
+     * до этого они видны как file_<uuid>.txt.
      */
     public static void repairNames(Context c, Db db, String threadKey, String key) {
         if (key == null || threadKey == null) return;
