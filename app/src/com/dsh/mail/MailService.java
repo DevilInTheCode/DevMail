@@ -1192,7 +1192,7 @@ public final class MailService {
 
         // Сквозное шифрование: если с получателем согласован ключ и шифрование
         // включено, в письмо уходят только шифротексты — тело и все вложения
-        // (вложения как .bin-контейнеры). Тема остаётся открытой.
+        // (вложения как .dat-контейнеры). Тема остаётся открытой.
         String peerForKey = to == null ? "" : to.trim();
         int ltKey = peerForKey.lastIndexOf('<');
         int gtKey = peerForKey.lastIndexOf('>');
@@ -1287,6 +1287,9 @@ public final class MailService {
                     // сервер не видел ни настоящего типа, ни имени файла.
                     filePart.setHeader("Content-Type", E2EAttach.MIME + "; name=\"" + f.getName() + "\"");
                     filePart.setDisposition(Part.ATTACHMENT);
+                    // Имя нужно и в Content-Disposition: часть серверов/клиентов
+                    // смотрит только туда и иначе показывает письмо без вложения.
+                    filePart.setFileName(f.getName());
                     filePart.setHeader("Content-Transfer-Encoding", "base64");
                 } else {
                     // Голосовые (.m4a и пр.) JavaMail по умолчанию отдаёт как

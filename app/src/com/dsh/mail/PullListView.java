@@ -34,6 +34,8 @@ public class PullListView extends ListView {
     private boolean armed;
     private boolean pulling;
     private boolean refreshing;
+    /** Жест уже превратился в обновление — палец больше не двигает список. */
+    private boolean autoReleased;
 
     public PullListView(Context c) {
         super(c);
@@ -68,25 +70,42 @@ public class PullListView extends ListView {
                 downY = e.getY();
                 armed = !refreshing && atTop();
                 pulling = false;
+                autoReleased = false;
                 break;
             case MotionEvent.ACTION_MOVE: {
-                if (!armed || refreshing) break;
+                // Обновление уже запущено (в том числе автоматически, как только
+                // показалась строка «Обновление…»): не даём пальцу снова тащить
+                // список и не отдаём жест строкам.
+                if (autoReleased) return true;
+                if (refreshing || !armed) break;
                 float dx = e.getX() - downX;
                 float dy = e.getY() - downY;
                 boolean vertical = dy > Math.abs(dx) * 1.5f;
                 if (!pulling && vertical && dy > dp(8)) {
                     pulling = true;
+                    // Вниз поехали — значит это не долгое нажатие на чат.
+                    // Без отмены ListView успевал выделить строку под пальцем.
+                    cancelPressed(e);
                 }
                 if (pulling) {
                     float shift = Math.max(0, Math.min(dy * 0.55f, dp(MAX_DP)));
                     setTranslationY(shift);
                     if (onPull != null) onPull.onPullProgress(shift);
+                    // Строка «Обновление…» показалась целиком — запускаем
+                    // синхронизацию сами, не дожидаясь, пока отпустят палец.
+                    if (shift >= dp(HOLD_DP)) startRefresh();
                     return true;
                 }
                 break;
             }
             case MotionEvent.ACTION_UP:
             case MotionEvent.ACTION_CANCEL: {
+                if (autoReleased) {
+                    // Обновление запущено жестом: отпускание пальца ничего не меняет.
+                    armed = false;
+                    pulling = false;
+                    return true;
+                }
                 if (!pulling) {
                     armed = false;
                     break;
@@ -118,11 +137,44 @@ public class PullListView extends ListView {
         return super.onTouchEvent(e);
     }
 
+    /** Автоматический запуск обновления, как только проявилась подпись. */
+    private void startRefresh() {
+        if (refreshing) return;
+        refreshing = true;
+        autoReleased = true;
+        pulling = false;
+        armed = false;
+        // Отпускаем строки: иначе под пальцем может остаться нажатой карточка.
+        MotionEvent cancel = MotionEvent.obtain(System.currentTimeMillis(),
+                System.currentTimeMillis(), MotionEvent.ACTION_CANCEL, downX, downY, 0);
+        cancelPressed(cancel);
+        cancel.recycle();
+        performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+        animate().translationY(dp(HOLD_DP)).setDuration(120).start();
+        if (onPull != null) onPull.onRefresh();
+    }
+
+    /** Снимает нажатие/долгое нажатие с ListView, не трогая сам жест. */
+    private void cancelPressed(MotionEvent e) {
+        try {
+            cancelLongPress();
+            setPressed(false);
+            MotionEvent cancel = MotionEvent.obtain(e.getDownTime(), e.getEventTime(),
+                    MotionEvent.ACTION_CANCEL, e.getX(), e.getY(), 0);
+            super.onTouchEvent(cancel);
+            cancel.recycle();
+        } catch (Throwable ignored) {
+        }
+    }
+
     /** Синхронизация закончилась: список возвращается на место. */
     public void finishRefresh() {
         refreshing = false;
         pulling = false;
         armed = false;
+        // autoReleased сбрасываем только на новом ACTION_DOWN: если синхронизация
+        // успела закончиться, пока палец ещё на экране, остаток жеста не должен
+        // снова тянуть список или выделять строку.
         animateToZero();
     }
 

@@ -30,6 +30,21 @@ public class ChatAdapter extends BaseAdapter {
     private final List<Object> rows = new ArrayList<Object>();
     private List<Account> accounts = new ArrayList<Account>();
     private Map<Long, Integer> accColors = new HashMap<Long, Integer>();
+    /** Состояние синхронизации ящика: 1 — идёт обновление, 2 — ошибка. */
+    private Map<Long, Integer> accState = new HashMap<Long, Integer>();
+
+    public static final int STATE_SYNC = 1;
+    public static final int STATE_ERROR = 2;
+
+    public void setAccountState(Map<Long, Integer> states) {
+        accState = states == null ? new HashMap<Long, Integer>() : states;
+        notifyDataSetChanged();
+    }
+
+    private int stateOf(long accountId) {
+        Integer v = accState.get(accountId);
+        return v == null ? 0 : v.intValue();
+    }
 
     /** Цвета аккаунтов: один и тот же в шапке и в метках чатов. */
     public void setAccountColors(Map<Long, Integer> colors) {
@@ -249,6 +264,7 @@ public class ChatAdapter extends BaseAdapter {
         }
 
         TextView name = (TextView) v.findViewById(R.id.name);
+        int chatAccState = stateOf(it.accountId);
         name.setText((it.pinned ? "📌 " : "") + it.name + (it.enc ? "  🔒" : "")
                 + (it.muted ? "  🔕" : ""));
 
@@ -296,7 +312,8 @@ public class ChatAdapter extends BaseAdapter {
         TextView tag = (TextView) v.findViewById(R.id.accountTag);
         if (showAccountTags && !grouped && it.accountEmail != null) {
             tag.setVisibility(View.VISIBLE);
-            tag.setText(it.accountEmail);
+            tag.setText(it.accountEmail + (chatAccState == STATE_SYNC ? " 🔄"
+                    : chatAccState == STATE_ERROR ? " 🛑" : ""));
             Integer col = accColors.get(it.accountId);
             tag.setTextColor(col != null ? col : Ui.attr(ctx, R.attr.c_accent));
         } else {
@@ -322,6 +339,12 @@ public class ChatAdapter extends BaseAdapter {
         TextView count = (TextView) v.findViewById(R.id.groupCount);
         count.setText(g.unread > 0 ? g.chats + " · " + g.unread : String.valueOf(g.chats));
         count.setTextColor(Ui.attr(ctx, R.attr.c_text2));
+        TextView state = (TextView) v.findViewById(R.id.groupState);
+        if (state != null) {
+            int st = g.accountId < 0 ? 0 : stateOf(g.accountId);
+            state.setText(st == STATE_SYNC ? "🔄" : st == STATE_ERROR ? "🛑" : "");
+            state.setVisibility(st == 0 ? View.GONE : View.VISIBLE);
+        }
         v.setOnClickListener(x -> toggleGroup(g.accountId));
         return v;
     }

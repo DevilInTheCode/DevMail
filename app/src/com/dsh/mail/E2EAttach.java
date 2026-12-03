@@ -17,7 +17,7 @@ import javax.crypto.spec.GCMParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
 
 /**
- * Шифрованные вложения: файл упаковывается в контейнер {@code file_<uuid>.bin}.
+ * Шифрованные вложения: файл упаковывается в контейнер {@code file_<uuid>.dat}.
  *
  * Внутри (после расшифровки) лежит:
  * <pre>
@@ -31,7 +31,22 @@ import javax.crypto.spec.SecretKeySpec;
  */
 public final class E2EAttach {
 
-    public static final String EXT = ".bin";
+    /**
+     * Нейтральное расширение контейнера. Раньше было .bin, но часть почтовых
+     * сервисов вырезает .bin как «исполняемый» файл — письмо доходило без
+     * вложения. .dat (как winmail.dat) пропускают, а содержимое всё равно
+     * шифротекст.
+     */
+    public static final String EXT = ".dat";
+    /** Старые письма до 4.8 пришли с .bin — их тоже надо узнавать. */
+    public static final String OLD_EXT = ".bin";
+
+    /** Похоже ли имя на наш шифрованный контейнер (новый или старый). */
+    public static boolean isContainer(String name) {
+        if (name == null) return false;
+        String n = name.toLowerCase(Locale.ROOT);
+        return n.endsWith(EXT) || n.endsWith(OLD_EXT);
+    }
     public static final String MIME = "application/octet-stream";
     /** Больше этого имени в контейнере не бывает; защита от битых заголовков. */
     private static final int MAX_NAME = 4096;
@@ -55,7 +70,7 @@ public final class E2EAttach {
         }
     }
 
-    /** Имя контейнера, которое видит почтовый сервер: file_<uuid>.bin. */
+    /** Имя контейнера, которое видит почтовый сервер: file_<uuid>.dat. */
     public static String containerName() {
         return "file_" + UUID.randomUUID().toString().replace("-", "") + EXT;
     }
@@ -144,7 +159,7 @@ public final class E2EAttach {
     /**
      * Расшифровывает контейнер в отдельный файл с восстановленным именем.
      * null — если это не наш контейнер, ключ не тот или файл повреждён
-     * (тег GCM не сошёлся). В этом случае вызывающий показывает файл как .bin.
+     * (тег GCM не сошёлся). В этом случае вызывающий показывает файл как .dat.
      *
      * @param dstDir каталог, куда положить расшифрованные байты
      */

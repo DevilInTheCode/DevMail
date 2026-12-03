@@ -131,12 +131,12 @@ public class AttachStore {
             MailService.refetchRaw(c, db, msg);
         }
         File src = MailService.extractPart(c, msg, a);
-        // Шифрованное вложение: байты — контейнер file_<uuid>.bin. Расшифровываем
-        // и возвращаем настоящее имя/тип. Тег GCM проверяется на doFinal():
-        // не сошлось — файл чужой или битый, отдаём как обычный .bin.
+        // Шифрованное вложение: байты — контейнер file_<uuid>.dat (старые .bin).
+        // Расшифровываем и возвращаем настоящее имя/тип. Тег GCM проверяется на
+        // doFinal(): не сошлось — файл чужой или битый, отдаём как обычный файл.
         String chatKey = db.chatKey(msg.threadKey);
         boolean container = chatKey != null && (a.enc
-                || (a.name != null && a.name.toLowerCase(Locale.ROOT).endsWith(E2EAttach.EXT)));
+                || E2EAttach.isContainer(a.name));
         if (container) {
             E2EAttach.Result r = E2EAttach.open(src, c.getCacheDir(), chatKey);
             if (r != null) {
@@ -185,7 +185,7 @@ public class AttachStore {
 
     /**
      * Возвращает имена шифрованным вложениям переписки после обмена ключом:
-     * до этого они видны как file_<uuid>.bin.
+     * до этого они видны как file_<uuid>.dat.
      */
     public static void repairNames(Context c, Db db, String threadKey, String key) {
         if (key == null || threadKey == null) return;
@@ -194,7 +194,7 @@ public class AttachStore {
                 if (a.rawPath == null) continue;
                 String nm = MailService.peekEncName(a.rawPath, a.part, key);
                 if (nm != null && nm.length() > 0
-                        && !nm.toLowerCase(Locale.ROOT).endsWith(E2EAttach.EXT)) {
+                        && !E2EAttach.isContainer(nm)) {
                     db.renameAttachment(a.id, nm, E2EAttach.mimeOf(nm), a.size, true);
                 }
             }

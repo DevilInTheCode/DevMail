@@ -55,6 +55,8 @@ public class MainActivity extends Activity {
     private TextView tabSettings;
     private int tab;
     private boolean syncing;
+    /** Статус синхронизации по id ящика: 1 — обновляется, 2 — ошибка. */
+    private final Map<Long, Integer> accStates = new HashMap<Long, Integer>();
     private long lastNetWarn;
     /** Свайп пришёл во время синхронизации — повторить после неё. */
     private boolean pendingSync;
@@ -1286,6 +1288,15 @@ public class MainActivity extends Activity {
         }
     }
 
+    /** Обновляет значок у названия ящика в списке чатов. */
+    private void setAccState(final long accountId, final int state) {
+        ui.post(() -> {
+            if (state == 0) accStates.remove(accountId);
+            else accStates.put(accountId, state);
+            if (chatAdapter != null) chatAdapter.setAccountState(accStates);
+        });
+    }
+
     private void syncNow(boolean fromPull) {
         if (syncing) {
             // Свайп во время фоновой синхронизации не должен «проглатываться»:
@@ -1300,6 +1311,10 @@ public class MainActivity extends Activity {
             return;
         }
         syncing = true;
+        // Все ящики, которые собираемся обновлять, помечаем сразу: видно,
+        // что синхронизация идёт, даже пока очередь не дошла до аккаунта.
+        for (Account a : accs) accStates.put(a.id, ChatAdapter.STATE_SYNC);
+        if (chatAdapter != null) chatAdapter.setAccountState(accStates);
         if (!fromPull) {
             Toast.makeText(this, L.t("Синхронизация…"), Toast.LENGTH_SHORT).show();
         }
@@ -1311,7 +1326,11 @@ public class MainActivity extends Activity {
             int added = 0;
             for (Account a : accs) {
                 try {
+                    setAccState(a.id, ChatAdapter.STATE_SYNC);
                     MailService.SyncResult r = MailService.syncAccount(MainActivity.this, db, a);
+                    // Ошибка входящих (нет папки, сервер не отдал письма) —
+                    // оставляем 🛑 до следующего успешного обновления.
+                    setAccState(a.id, r.error == null ? 0 : ChatAdapter.STATE_ERROR);
                     added += r.added;
                     details.append(a.email).append(": ")
                             .append(r.inbox.length() == 0 ? L.t("папка не найдена") : r.inbox)
@@ -1330,6 +1349,7 @@ public class MainActivity extends Activity {
                         if (!isFinishing()) reload();
                     });
                 } catch (Throwable e) {
+                    setAccState(a.id, ChatAdapter.STATE_ERROR);
                     if (MailService.isNetworkError(e)) {
                         // Сеть/порт недоступны — это не падение и не повод
                         // показывать простыню стека: короткая строка в журнал

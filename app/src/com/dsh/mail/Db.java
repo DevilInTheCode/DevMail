@@ -1660,14 +1660,15 @@ public class Db extends SQLiteOpenHelper {
         getWritableDatabase().update("attachments", v, null, null);
     }
 
-    /** Вложения-контейнеры (.bin) переписки: после обмена ключом им можно вернуть имена. */
+    /** Вложения-контейнеры (.dat/.bin) переписки: после обмена ключом им можно вернуть имена. */
     public List<AttachmentInfo> encryptedAttachments(String threadKey) {
         List<AttachmentInfo> out = new ArrayList<AttachmentInfo>();
         Cursor c = getReadableDatabase().rawQuery(
                 "SELECT a.id,a.message_id,a.part,a.name,a.mime,a.size,a.path,a.state,"
                         + " a.width,a.height,a.enc,m.raw_path"
                         + " FROM attachments a JOIN messages m ON a.message_id=m.id"
-                        + " WHERE m.thread_key=? AND a.state=0 AND a.name LIKE '%.bin'",
+                        + " WHERE m.thread_key=? AND a.state=0"
+                        + " AND (a.name LIKE '%.dat' OR a.name LIKE '%.bin')",
                 new String[]{threadKey});
         try {
             while (c.moveToNext()) {
