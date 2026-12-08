@@ -14,9 +14,9 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Один прямоугольник с фотографиями без полей: 1 — крупно, 2 — рядом,
- * 3 — большая слева и две справа, 4 — сетка 2×2, 5–10 — ровные ряды по три.
- * Картинки обрезаются по центру, поэтому заполняют ячейку целиком.
+ * Один прямоугольник с фотографиями без полей: 1 — целиком во всю ширину,
+ * 2 — рядом, 3 — большая слева и две справа, 4 — сетка 2×2, 5–10 — ровные ряды
+ * по три. Несколько фото обрезаются по центру, чтобы заполнить ячейки.
  */
 public class PhotoCollage extends View {
 
@@ -45,8 +45,10 @@ public class PhotoCollage extends View {
         photos.clear();
         bitmaps.clear();
         if (list != null) photos.addAll(list);
+        int px = getResources().getDisplayMetrics().widthPixels;
+        int thumbPx = photos.size() == 1 ? Math.max(Ui.dp(getContext(), 320), px) : Ui.dp(getContext(), 320);
         for (AttachmentInfo a : photos) {
-            bitmaps.add(AttachStore.thumb(a, Ui.dp(getContext(), 320)));
+            bitmaps.add(AttachStore.thumb(a, thumbPx));
         }
         onOpen = open;
         requestLayout();
@@ -59,8 +61,8 @@ public class PhotoCollage extends View {
             Bitmap b = bitmaps.isEmpty() ? null : bitmaps.get(0);
             float ratio = b != null && b.getWidth() > 0
                     ? b.getHeight() / (float) b.getWidth() : 0.72f;
-            return Math.max(Ui.dp(getContext(), 120),
-                    Math.min(Ui.dp(getContext(), 320), (int) (w * ratio)));
+            // Одиночное фото не режем: высота по натуральным пропорциям.
+            return Math.max(Ui.dp(getContext(), 80), Math.round(w * ratio));
         }
         if (n == 2) return Math.round(w * 0.62f);
         if (n == 3) return Math.round(w * 0.76f);
@@ -141,7 +143,10 @@ public class PhotoCollage extends View {
             int ch = cells[i * 4 + 3];
             Bitmap b = i < bitmaps.size() ? bitmaps.get(i) : null;
             if (b == null || b.isRecycled()) continue;
-            float scale = Math.max(cw / (float) b.getWidth(), ch / (float) b.getHeight());
+            boolean single = photos.size() == 1;
+            float scale = single
+                    ? Math.min(cw / (float) b.getWidth(), ch / (float) b.getHeight())
+                    : Math.max(cw / (float) b.getWidth(), ch / (float) b.getHeight());
             float dw = b.getWidth() * scale;
             float dh = b.getHeight() * scale;
             float dx = x + (cw - dw) / 2f;

@@ -44,6 +44,29 @@ public class AttachmentInfo {
                 || n.endsWith(".wav") || n.endsWith(".3gp");
     }
 
+
+    /** Эмодзи для строки вложения: фото, музыка, голосовое или обычный файл. */
+    public String emoji() {
+        if (enc) return "🔒";
+        if (isImage()) return "🖼";
+        if (isAudio()) return isVoice() ? "🎤" : "🔊";
+        return "📎";
+    }
+
+    /** Голосовое, а не музыкальный файл. Имя voice_*, Voice Message или формат диктофона. */
+    public boolean isVoice() {
+        String n = name == null ? "" : name.toLowerCase(Locale.ROOT);
+        if (n.contains("voice") || n.contains("голос") || n.contains("recording")
+                || n.contains("запис")) return true;
+        String ext = "";
+        int dot = n.lastIndexOf('.');
+        if (dot >= 0) ext = n.substring(dot + 1);
+        if ("mp3".equals(ext) || "wav".equals(ext) || "flac".equals(ext)
+                || "m4b".equals(ext)) return false;
+        return "m4a".equals(ext) || "aac".equals(ext) || "amr".equals(ext)
+                || "opus".equals(ext) || "ogg".equals(ext);
+    }
+
     public String prettySize() {
         if (size <= 0) return "";
         if (size < 1024) return size + L.t(" Б");

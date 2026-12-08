@@ -7,7 +7,6 @@ import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Color;
 import android.graphics.Matrix;
-import android.graphics.drawable.ColorDrawable;
 import android.net.Uri;
 import android.os.Bundle;
 import android.view.GestureDetector;
@@ -16,6 +15,7 @@ import android.view.MotionEvent;
 import android.view.ScaleGestureDetector;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.Window;
 import android.webkit.MimeTypeMap;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
@@ -41,11 +41,17 @@ public class PhotoActivity extends Activity {
     private ImageView image;
     private TextView name;
     private TextView counter;
+    private View closeBtn;
+    private View shareBtn;
 
     private ArrayList<String> paths = new ArrayList<String>();
     private ArrayList<String> names = new ArrayList<String>();
     private int position;
     private int loadToken;
+    private int enterDirection;
+    private boolean chromeVisible = true;
+    private boolean closing;
+    private boolean hasName;
 
     private final Matrix matrix = new Matrix();
     private float fitScale = 1f;
@@ -81,6 +87,7 @@ public class PhotoActivity extends Activity {
         if (position < 0 || position >= paths.size()) position = 0;
 
         FrameLayout root = new FrameLayout(this);
+        root.setId(View.generateViewId());
         root.setBackgroundColor(Color.BLACK);
 
         image = new ImageView(this);
@@ -89,11 +96,14 @@ public class PhotoActivity extends Activity {
         image.setScaleType(ImageView.ScaleType.MATRIX);
         root.addView(image);
 
+        // Верхняя панель: закрыть слева, счётчик по центру, поделиться справа.
+        int top = dp(12);
+
         TextView close = new TextView(this);
         FrameLayout.LayoutParams clp = new FrameLayout.LayoutParams(dp(44), dp(44));
         clp.gravity = Gravity.TOP | Gravity.LEFT;
-        clp.leftMargin = dp(10);
-        clp.topMargin = dp(10);
+        clp.leftMargin = dp(12);
+        clp.topMargin = top;
         close.setLayoutParams(clp);
         close.setText("✕");
         close.setTextSize(18);
@@ -102,30 +112,44 @@ public class PhotoActivity extends Activity {
         close.setBackgroundResource(R.drawable.chip_bg);
         close.setOnClickListener(v -> finish());
         root.addView(close);
+        closeBtn = close;
 
         TextView share = new TextView(this);
-        FrameLayout.LayoutParams slp = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, dp(44));
+        FrameLayout.LayoutParams slp = new FrameLayout.LayoutParams(dp(44), dp(44));
         slp.gravity = Gravity.TOP | Gravity.RIGHT;
-        slp.rightMargin = dp(10);
-        slp.topMargin = dp(10);
+        slp.rightMargin = dp(12);
+        slp.topMargin = top;
         share.setLayoutParams(slp);
-        share.setText("⤴  " + L.t("Поделиться"));
-        share.setTextSize(13);
+        share.setText("⤴");
+        share.setTextSize(18);
         share.setTextColor(Color.WHITE);
         share.setGravity(Gravity.CENTER);
-        share.setPadding(dp(14), 0, dp(14), 0);
         share.setBackgroundResource(R.drawable.chip_bg);
+        share.setContentDescription(L.t("Поделиться"));
         share.setOnClickListener(v -> shareCurrent());
         root.addView(share);
+        shareBtn = share;
+
+        counter = new TextView(this);
+        FrameLayout.LayoutParams clp2 = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(44));
+        clp2.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
+        clp2.topMargin = top;
+        counter.setLayoutParams(clp2);
+        counter.setTextSize(13);
+        counter.setTextColor(Color.WHITE);
+        counter.setGravity(Gravity.CENTER);
+        counter.setBackgroundResource(R.drawable.chip_bg);
+        counter.setPadding(dp(12), 0, dp(12), 0);
+        root.addView(counter);
 
         name = new TextView(this);
         FrameLayout.LayoutParams nlp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         nlp.gravity = Gravity.BOTTOM | Gravity.LEFT;
         nlp.leftMargin = dp(14);
-        nlp.bottomMargin = dp(16);
-        nlp.rightMargin = dp(70);
+        nlp.bottomMargin = dp(20);
+        nlp.rightMargin = dp(14);
         name.setLayoutParams(nlp);
         name.setTextSize(12);
         name.setTextColor(Color.WHITE);
@@ -133,31 +157,9 @@ public class PhotoActivity extends Activity {
         name.setPadding(dp(10), dp(6), dp(10), dp(6));
         root.addView(name);
 
-        counter = new TextView(this);
-        FrameLayout.LayoutParams clp2 = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        clp2.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
-        clp2.bottomMargin = dp(18);
-        counter.setLayoutParams(clp2);
-        counter.setTextSize(12);
-        counter.setTextColor(Color.WHITE);
-        counter.setBackgroundResource(R.drawable.chip_bg);
-        counter.setPadding(dp(10), dp(5), dp(10), dp(5));
-        root.addView(counter);
-
-        TextView hint = new TextView(this);
-        FrameLayout.LayoutParams hlp = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        hlp.gravity = Gravity.BOTTOM | Gravity.RIGHT;
-        hlp.rightMargin = dp(14);
-        hlp.bottomMargin = dp(16);
-        hint.setLayoutParams(hlp);
-        hint.setText("⇆  " + L.t("Свайп — листать"));
-        hint.setTextSize(11);
-        hint.setTextColor(0x99FFFFFF);
-        root.addView(hint);
-
         setContentView(root);
+        // Кнопки не должны залезать под прозрачный статус-бар Android 15.
+        Ui.edgeToEdge(this, root.getId());
         setupGestures();
         showAt(position);
     }
@@ -171,11 +173,27 @@ public class PhotoActivity extends Activity {
 
             @Override
             public boolean onScroll(MotionEvent e1, MotionEvent e2, float dx, float dy) {
-                if (scale <= fitScale * 1.001f) return false;
-                tx -= dx;
-                ty -= dy;
-                clampPan();
-                applyMatrix();
+                if (scale > fitScale * 1.001f) {
+                    tx -= dx;
+                    ty -= dy;
+                    clampPan();
+                    applyMatrix();
+                    return true;
+                }
+                // Свайп вниз при обычном масштабе закрывает просмотр.
+                if (e1 != null && e2 != null && !closing
+                        && e2.getY() - e1.getY() > dp(80)
+                        && Math.abs(e2.getY() - e1.getY()) > Math.abs(e2.getX() - e1.getX())) {
+                    closing = true;
+                    finish();
+                    return true;
+                }
+                return false;
+            }
+
+            @Override
+            public boolean onSingleTapConfirmed(MotionEvent e) {
+                toggleChrome();
                 return true;
             }
 
@@ -192,14 +210,19 @@ public class PhotoActivity extends Activity {
             @Override
             public boolean onFling(MotionEvent e1, MotionEvent e2, float vx, float vy) {
                 if (e1 == null || e2 == null) return false;
-                // Листаем только когда фото не увеличено: иначе жест уходит в панораму.
                 if (scale > fitScale * 1.01f) return false;
                 float dx = e2.getX() - e1.getX();
                 float dy = e2.getY() - e1.getY();
+                if (!closing && dy > dp(70)
+                        && Math.abs(dy) > Math.abs(dx) * 1.2f) {
+                    closing = true;
+                    finish();
+                    return true;
+                }
                 if (Math.abs(dx) < dp(55) || Math.abs(dx) < Math.abs(dy) * 1.4f) return false;
                 if (Math.abs(vx) < dp(120)) return false;
-                if (dx < 0) showAt(position + 1);
-                else showAt(position - 1);
+                if (dx < 0) showAt(position + 1, 1);
+                else showAt(position - 1, -1);
                 return true;
             }
         });
@@ -231,11 +254,58 @@ public class PhotoActivity extends Activity {
         });
     }
 
+    private void toggleChrome() {
+        chromeVisible = !chromeVisible;
+        fadeChrome(closeBtn, chromeVisible);
+        fadeChrome(shareBtn, chromeVisible);
+        if (hasName) fadeChrome(name, chromeVisible);
+        if (paths.size() > 1) fadeChrome(counter, chromeVisible);
+    }
+
+    private void fadeChrome(View v, boolean show) {
+        if (v == null) return;
+        v.animate().cancel();
+        if (show) {
+            v.setVisibility(View.VISIBLE);
+            v.setAlpha(0f);
+            v.animate().alpha(1f).setDuration(150).start();
+        } else {
+            v.animate().alpha(0f).setDuration(120).withEndAction(new Runnable() {
+                @Override
+                public void run() {
+                    v.setVisibility(View.GONE);
+                }
+            }).start();
+        }
+    }
+
     private void showAt(int index) {
-        if (paths.isEmpty()) return;
-        if (index < 0 || index >= paths.size()) return;
+        showAt(index, 0);
+    }
+
+    private void showAt(final int index, final int direction) {
+        if (paths.isEmpty() || index < 0 || index >= paths.size()) return;
         if (index == position && drawableW > 0) return;
+        if (direction != 0 && image.getWidth() > 0) {
+            // Сначала легко уводим старое фото, затем новое въезжает с другой стороны.
+            image.animate().cancel();
+            image.animate().translationX(-direction * image.getWidth() * 0.14f)
+                    .alpha(0.25f).setDuration(100)
+                    .withEndAction(new Runnable() {
+                        @Override
+                        public void run() {
+                            prepareAt(index, direction);
+                        }
+                    }).start();
+        } else {
+            prepareAt(index, direction);
+        }
+    }
+
+    private void prepareAt(final int index, final int direction) {
+        if (index < 0 || index >= paths.size()) return;
         position = index;
+        enterDirection = direction;
         loadToken++;
         drawableW = 0;
         drawableH = 0;
@@ -244,13 +314,19 @@ public class PhotoActivity extends Activity {
         tx = 0;
         ty = 0;
         matrix.reset();
+        image.animate().cancel();
         image.setImageDrawable(null);
         image.setImageMatrix(matrix);
+        image.setTranslationX(direction * image.getWidth() * 0.12f);
+        image.setAlpha(direction == 0 ? 1f : 0.35f);
         String title = names.size() > position ? names.get(position) : "";
-        name.setText(title == null ? "" : title);
-        name.setVisibility(title == null || title.length() == 0 ? View.GONE : View.VISIBLE);
+        hasName = title != null && title.length() > 0;
+        name.setText(hasName ? title : "");
+        name.setVisibility(hasName && chromeVisible ? View.VISIBLE : View.GONE);
+        name.setAlpha(chromeVisible ? 1f : 0f);
         counter.setText((position + 1) + " / " + paths.size());
-        counter.setVisibility(paths.size() > 1 ? View.VISIBLE : View.GONE);
+        counter.setVisibility(paths.size() > 1 && chromeVisible ? View.VISIBLE : View.GONE);
+        counter.setAlpha(chromeVisible ? 1f : 0f);
         load(paths.get(position), loadToken);
     }
 
@@ -389,6 +465,13 @@ public class PhotoActivity extends Activity {
                             image.setImageBitmap(out);
                             drawableW = out.getWidth();
                             drawableH = out.getHeight();
+                            if (enterDirection != 0) {
+                                image.animate().translationX(0).alpha(1f)
+                                        .setDuration(180).start();
+                            } else {
+                                image.setTranslationX(0);
+                                image.setAlpha(1f);
+                            }
                             image.post(new Runnable() {
                                 @Override
                                 public void run() {
@@ -398,6 +481,8 @@ public class PhotoActivity extends Activity {
                         } else {
                             image.setScaleType(ImageView.ScaleType.FIT_CENTER);
                             image.setImageResource(android.R.drawable.ic_menu_gallery);
+                            image.setTranslationX(0);
+                            image.animate().alpha(1f).setDuration(150).start();
                         }
                     }
                 });

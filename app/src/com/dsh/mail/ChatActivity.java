@@ -1337,7 +1337,7 @@ public class ChatActivity extends Activity {
         if (unreadJumpAt > 0 && now - unreadJumpAt < 2500 && unreadJumpPos >= 0) {
             unreadJumpAt = 0;
             unreadJumpPos = -1;
-            scrollToBottom();
+            scrollToBottomAnimated();
             updateScrollUi();
             return;
         }
@@ -1373,9 +1373,51 @@ public class ChatActivity extends Activity {
     }
 
     private void scrollToBottom() {
-        if (adapter.getCount() == 0) return;
-        list.setSelection(adapter.getCount() - 1);
+        scrollToBottom(false);
+    }
+
+    private void scrollToBottomAnimated() {
+        scrollToBottom(true);
+    }
+
+    /**
+     * Прокрутка в самый конец: setSelection ставит последнее сообщение к верхней
+     * границе, поэтому дополнительно доводим его низ до низа списка.
+     */
+    private void scrollToBottom(final boolean animate) {
+        if (adapter == null || adapter.getCount() == 0) return;
+        final int last = adapter.getCount() - 1;
+        if (animate) {
+            // Без мгновенного setSelection: список плавно доезжает до последнего
+            // сообщения, а correction ниже доводит его низ до низа экрана.
+            list.smoothScrollToPosition(last);
+        } else {
+            list.setSelection(last);
+        }
+        correctBottom(last, animate, 0);
         setDownVisible(false);
+    }
+
+    private void correctBottom(final int last, final boolean animate, final int attempt) {
+        Runnable r = new Runnable() {
+            @Override
+            public void run() {
+                if (adapter == null || adapter.getCount() != last + 1) return;
+                int n = list.getChildCount();
+                if (n == 0 || list.getLastVisiblePosition() < last) {
+                    if (attempt < 4) list.postDelayed(() -> correctBottom(last, animate, attempt + 1), 60);
+                    return;
+                }
+                View v = list.getChildAt(n - 1);
+                if (v == null) return;
+                int delta = v.getBottom() - (list.getHeight() - list.getPaddingBottom());
+                if (delta <= 0) return;
+                if (animate) list.smoothScrollBy(delta, 180);
+                else list.scrollListBy(delta);
+            }
+        };
+        if (animate && attempt == 0) list.postDelayed(r, 310);
+        else list.post(r);
     }
 
     private boolean isAtBottom() {
@@ -2388,7 +2430,7 @@ public class ChatActivity extends Activity {
 
             TextView name = new TextView(this);
             String shown = looksVoice(f) ? L.t("Голосовое сообщение") : f.getName();
-            name.setText("\uD83D\uDCCE " + shown + "  ·  " + attachSize(f.length()));
+            name.setText(fileEmoji(f) + " " + shown + "  ·  " + attachSize(f.length()));
             name.setTextSize(13);
             name.setTextColor(Ui.attr(this, R.attr.c_text));
             name.setSingleLine(true);
@@ -2429,9 +2471,31 @@ public class ChatActivity extends Activity {
     private boolean looksVoice(File f) {
         if (f == null) return false;
         String n = f.getName().toLowerCase(Locale.ROOT);
-        return n.endsWith(".m4a") || n.endsWith(".aac") || n.endsWith(".mp3")
-                || n.endsWith(".ogg") || n.endsWith(".opus") || n.endsWith(".amr")
-                || n.endsWith(".wav");
+        if (n.contains("voice") || n.contains("голос") || n.contains("recording")
+                || n.contains("запис")) return true;
+        String ext = "";
+        int dot = n.lastIndexOf('.');
+        if (dot >= 0) ext = n.substring(dot + 1);
+        if ("mp3".equals(ext) || "wav".equals(ext) || "flac".equals(ext)
+                || "m4b".equals(ext)) return false;
+        return "m4a".equals(ext) || "aac".equals(ext) || "amr".equals(ext)
+                || "opus".equals(ext) || "ogg".equals(ext);
+    }
+
+    private String fileEmoji(File f) {
+        if (f == null) return "📎";
+        String n = f.getName().toLowerCase(Locale.ROOT);
+        int dot = n.lastIndexOf('.');
+        String ext = dot >= 0 ? n.substring(dot + 1) : "";
+        if ("jpg".equals(ext) || "jpeg".equals(ext) || "png".equals(ext)
+                || "webp".equals(ext) || "gif".equals(ext) || "bmp".equals(ext)
+                || "heic".equals(ext) || "heif".equals(ext)) return "🖼";
+        if ("m4a".equals(ext) || "aac".equals(ext) || "mp3".equals(ext)
+                || "ogg".equals(ext) || "opus".equals(ext) || "amr".equals(ext)
+                || "wav".equals(ext) || "flac".equals(ext)) {
+            return looksVoice(f) ? "🎤" : "🔊";
+        }
+        return "📎";
     }
 
     private boolean allVoice(List<File> files) {
@@ -2727,6 +2791,8 @@ public class ChatActivity extends Activity {
             body = fText;
         } else if (!fAtts.isEmpty() && allVoice(fAtts)) {
             body = "🎤 " + L.t("Голосовое сообщение");
+        } else if (fAtts.size() == 1) {
+            body = fileEmoji(fAtts.get(0)) + " " + fAtts.get(0).getName();
         } else {
             body = "📎 " + attachNames(fAtts);
         }

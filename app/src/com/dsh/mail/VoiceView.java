@@ -53,6 +53,10 @@ public class VoiceView extends LinearLayout {
     };
 
     public VoiceView(Context c, String audioPath) {
+        this(c, audioPath, null);
+    }
+
+    public VoiceView(Context c, String audioPath, String kindEmoji) {
         super(c);
         path = audioPath;
         setOrientation(HORIZONTAL);
@@ -69,6 +73,18 @@ public class VoiceView extends LinearLayout {
         icon.setImageResource(R.drawable.ic_play);
         icon.setImageTintList(ColorStateList.valueOf(Ui.attr(c, R.attr.c_on_accent)));
         addView(icon);
+
+        if (kindEmoji != null && kindEmoji.length() > 0) {
+            TextView kind = new TextView(c);
+            kind.setText(kindEmoji);
+            kind.setTextSize(17);
+            kind.setGravity(Gravity.CENTER);
+            LinearLayout.LayoutParams klp = new LinearLayout.LayoutParams(
+                    Ui.dp(c, 24), LayoutParams.WRAP_CONTENT);
+            klp.leftMargin = Ui.dp(c, 7);
+            kind.setLayoutParams(klp);
+            addView(kind);
+        }
 
         LinearLayout mid = new LinearLayout(c);
         mid.setOrientation(VERTICAL);

@@ -93,7 +93,9 @@ public class MsgAdapter extends BaseAdapter {
             if (a.isImage() && a.downloaded()) photos.add(a);
         }
         if (!photos.isEmpty()) {
-            int width = Math.min(ctx.getResources().getDisplayMetrics().widthPixels - dp(100), dp(300));
+            int screen = ctx.getResources().getDisplayMetrics().widthPixels;
+            int available = screen - dp(84); // отступы пузыря и внешние поля
+            int width = Math.min(available, photos.size() == 1 ? dp(360) : dp(300));
             if (width < dp(160)) width = dp(160);
             PhotoCollage pc = new PhotoCollage(ctx);
             LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(
@@ -116,7 +118,7 @@ public class MsgAdapter extends BaseAdapter {
             if (photos.contains(a)) continue;
             if (a.isAudio()) {
                 if (a.downloaded()) {
-                    VoiceView vv = new VoiceView(ctx, a.path);
+                    VoiceView vv = new VoiceView(ctx, a.path, a.emoji());
                     LinearLayout.LayoutParams vlp = new LinearLayout.LayoutParams(
                             dp(230), ViewGroup.LayoutParams.WRAP_CONTENT);
                     vlp.topMargin = dp(4);
@@ -133,7 +135,7 @@ public class MsgAdapter extends BaseAdapter {
                     row.setTextColor(Ui.attr(ctx, R.attr.c_text));
                     row.setBackgroundResource(R.drawable.chip_bg);
                     row.setPadding(dp(10), dp(7), dp(10), dp(7));
-                    StringBuilder sb = new StringBuilder(a.enc ? "🔒 " : "🎤 ").append(a.name);
+                    StringBuilder sb = new StringBuilder(a.emoji()).append(" ").append(a.name);
                     String sz = a.prettySize();
                     if (sz.length() > 0) sb.append(" · ").append(sz);
                     sb.append(" · ⬇ ").append(L.t("Загрузить"));
@@ -156,7 +158,7 @@ public class MsgAdapter extends BaseAdapter {
                 row.setBackgroundResource(R.drawable.chip_bg);
                 row.setPadding(dp(10), dp(7), dp(10), dp(7));
                 StringBuilder sb = new StringBuilder();
-                sb.append(a.enc ? "🔒 " : (a.isImage() ? "🖼 " : "📎 ")).append(a.name);
+                sb.append(a.emoji()).append(" ").append(a.name);
                 String sz = a.prettySize();
                 if (sz.length() > 0) sb.append(" · ").append(sz);
                 if (!a.downloaded()) sb.append(" · ⬇ ").append(L.t("Загрузить"));
