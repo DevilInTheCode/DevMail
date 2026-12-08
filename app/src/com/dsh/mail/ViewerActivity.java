@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.os.Bundle;
 import android.view.View;
 import android.webkit.WebSettings;
+import android.webkit.WebViewClient;
 import android.webkit.WebView;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -38,7 +39,7 @@ public class ViewerActivity extends Activity {
         if (html != null && html.trim().length() > 0) {
             scroll.setVisibility(View.GONE);
             web.setVisibility(View.VISIBLE);
-            WebSettings s = web.getSettings();
+            final WebSettings s = web.getSettings();
             // Скрипты, фреймы и пиксели слежения вырезаны Jsoup, картинки
             // сжимаются по ширине экрана — телефонная вёрстка без горизонтального скролла.
             s.setJavaScriptEnabled(false);
@@ -49,8 +50,24 @@ public class ViewerActivity extends Activity {
             s.setDisplayZoomControls(false);
             s.setLoadWithOverviewMode(true);
             s.setUseWideViewPort(true);
+            s.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
             web.setBackgroundColor(0xFFFFFFFF);
-            web.loadDataWithBaseURL(null, HtmlText.mobile(html), "text/html", "UTF-8", null);
+            web.setWebViewClient(new WebViewClient());
+            final String clean = HtmlText.mobile(html);
+            web.loadDataWithBaseURL(null, clean, "text/html", "UTF-8", null);
+
+            // Внешние картинки по умолчанию не грузятся: письмо не должно
+            // сообщать отправителю, что его открыли. Кнопка включает их вручную.
+            final View images = findViewById(R.id.btnViewerImages);
+            if (clean.toLowerCase(java.util.Locale.ROOT).contains("<img")) {
+                ((TextView) images).setText("🖼  " + L.t("Загрузить изображения из письма"));
+                images.setVisibility(View.VISIBLE);
+                images.setOnClickListener(v -> {
+                    images.setVisibility(View.GONE);
+                    s.setBlockNetworkLoads(false);
+                    web.loadDataWithBaseURL(null, clean, "text/html", "UTF-8", null);
+                });
+            }
         } else {
             tv.setText(text);
         }

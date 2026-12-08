@@ -427,15 +427,29 @@
             android:maxLines="5"
             android:minHeight="44dp" />
 
-        <ImageView
-            android:id="@+id/btnSend"
+        <FrameLayout
             android:layout_width="46dp"
             android:layout_height="46dp"
-            android:padding="12dp"
-            android:scaleType="fitCenter"
             android:elevation="2dp"
-            android:background="@drawable/send_bg"
-            android:src="@drawable/ic_send"
-            android:tint="?attr/c_on_accent" />
+            android:background="@drawable/send_bg">
+
+            <ImageView
+                android:id="@+id/btnSend"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:padding="12dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_send"
+                android:tint="?attr/c_on_accent" />
+
+            <TextView
+                android:id="@+id/sendEmoji"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:gravity="center"
+                android:text="🎙️"
+                android:textSize="22sp"
+                android:visibility="gone" />
+        </FrameLayout>
     </LinearLayout>
 </LinearLayout>

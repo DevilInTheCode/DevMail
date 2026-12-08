@@ -4,6 +4,7 @@ import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.DatePickerDialog;
+import android.app.Dialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.pm.PackageManager;
@@ -11,23 +12,32 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
+import android.os.VibrationEffect;
+import android.os.Vibrator;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.media.MediaRecorder;
 import android.provider.OpenableColumns;
 import android.database.Cursor;
 import android.graphics.Bitmap;
+import android.graphics.Color;
 import android.graphics.BitmapFactory;
 import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.Drawable;
+import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.LayerDrawable;
 import android.text.Editable;
 import android.text.TextWatcher;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.Window;
+import android.view.WindowManager;
 import android.view.inputmethod.InputMethodManager;
 import android.webkit.MimeTypeMap;
 import android.widget.AbsListView;
@@ -84,6 +94,29 @@ public class ChatActivity extends Activity {
     private boolean voiceRunning;
     private long voiceStart;
     private AlertDialog voiceDialog;
+    private Dialog holdOverlay;
+    private TextView holdTimer;
+    private TextView holdHint;
+    private TextView sendEmoji;
+    private ImageView btnSendIcon;
+    private boolean holdRecording;
+    private boolean sendDown;
+    private boolean sendLong;
+    private boolean pendingHoldPermission;
+    private final Runnable sendHoldRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (!sendDown) return;
+            sendLong = true;
+            if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
+                    != PackageManager.PERMISSION_GRANTED) {
+                pendingHoldPermission = true;
+                requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_MIC);
+                return;
+            }
+            beginHoldRecording();
+        }
+    };
     private AlertDialog encDialog;
     /** Что выполнить после выдачи разрешения на запись в память (Android 8–9). */
     private Runnable pendingStorageAction;
@@ -125,6 +158,9 @@ public class ChatActivity extends Activity {
     private boolean initialScrollDone;
     private ListSwipe swipe;
     private boolean pendingBottom;
+    /** Первый тап по стрелке прыгнул к непрочитанным; второй — в самый низ. */
+    private long unreadJumpAt;
+    private int unreadJumpPos = -1;
     private final Handler ui = new Handler(Looper.getMainLooper());
 
     @Override
@@ -209,11 +245,7 @@ public class ChatActivity extends Activity {
         floatDateText = (TextView) floatDate;
         unreadBar = findViewById(R.id.unreadBar);
         if (unreadBar != null) {
-            unreadBar.setOnClickListener(v -> {
-                int div = adapter.newDividerPos();
-                if (div >= 0) jumpTo(div, Ui.dp(this, 8));
-                else scrollToBottom();
-            });
+            unreadBar.setOnClickListener(v -> scrollDownAction());
         }
         btnDown = findViewById(R.id.btnDown);
         btnDownCount = (TextView) findViewById(R.id.btnDownCount);
@@ -277,7 +309,9 @@ public class ChatActivity extends Activity {
         attachBox = (LinearLayout) findViewById(R.id.attachBox);
         btnAttach = (ImageView) findViewById(R.id.btnAttach);
         btnAttach.setOnClickListener(v -> showAttachMenu());
-        findViewById(R.id.btnSend).setOnClickListener(v -> send());
+        btnSendIcon = (ImageView) findViewById(R.id.btnSend);
+        sendEmoji = (TextView) findViewById(R.id.sendEmoji);
+        btnSendIcon.setOnTouchListener((v, e) -> onSendTouch(e));
 
         replyBar = findViewById(R.id.replyBar);
         replyAuthor = (TextView) findViewById(R.id.replyAuthor);
@@ -1298,25 +1332,43 @@ public class ChatActivity extends Activity {
 
     /** Стрелка вниз: к первому непрочитанному, а если новых нет — в конец переписки. */
     private void scrollDownAction() {
+        long now = SystemClock.uptimeMillis();
+        // Двойной тап: первый подводит к первому непрочитанному, второй — в конец.
+        if (unreadJumpAt > 0 && now - unreadJumpAt < 2500 && unreadJumpPos >= 0) {
+            unreadJumpAt = 0;
+            unreadJumpPos = -1;
+            scrollToBottom();
+            updateScrollUi();
+            return;
+        }
+        int target = -1;
+        int offset = Ui.dp(this, 10);
         if (adapter != null) {
             int div = adapter.newDividerPos();
             if (div >= 0) {
-                jumpTo(div, Ui.dp(this, 10));
-                updateScrollUi();
-                return;
-            }
-            // Разделитель могли уже убрать (данные перечитались) — всё равно ищем
-            // первое непрочитанное входящее по отметке прочтения.
-            long firstUnread = adapter.firstUnreadId(readMark);
-            if (firstUnread > 0) {
-                int pos = adapter.positionOfMessage(firstUnread);
-                if (pos >= 0) {
-                    jumpTo(pos, Ui.dp(this, 70));
-                    updateScrollUi();
-                    return;
+                target = div;
+            } else {
+                // Разделитель могли уже убрать (данные перечитались) — всё равно ищем
+                // первое непрочитанное входящее по отметке прочтения.
+                long firstUnread = adapter.firstUnreadId(readMark);
+                if (firstUnread > 0) {
+                    int pos = adapter.positionOfMessage(firstUnread);
+                    if (pos >= 0) {
+                        target = pos;
+                        offset = Ui.dp(this, 70);
+                    }
                 }
             }
         }
+        if (target >= 0) {
+            jumpTo(target, offset);
+            unreadJumpAt = now;
+            unreadJumpPos = target;
+            updateScrollUi();
+            return;
+        }
+        unreadJumpAt = 0;
+        unreadJumpPos = -1;
         scrollToBottom();
     }
 
@@ -1511,7 +1563,7 @@ public class ChatActivity extends Activity {
     /** Тап по вложению: если ещё не скачано — достаём из письма, потом открываем. */
     private void onAttachmentTap(final MailMessage msg, final AttachmentInfo att) {
         if (att.downloaded()) {
-            openDownloaded(att);
+            openDownloaded(msg, att);
             return;
         }
         Toast.makeText(this, L.t("Загрузка вложения…"), Toast.LENGTH_SHORT).show();
@@ -1520,7 +1572,7 @@ public class ChatActivity extends Activity {
                 AttachStore.fetch(ChatActivity.this, db, msg, att);
                 ui.post(() -> {
                     load();
-                    openDownloaded(att);
+                    openDownloaded(msg, att);
                 });
             } catch (final Exception e) {
                 ui.post(() -> Toast.makeText(ChatActivity.this,
@@ -1529,12 +1581,29 @@ public class ChatActivity extends Activity {
         }).start();
     }
 
-    private void openDownloaded(AttachmentInfo att) {
+    private void openDownloaded(MailMessage msg, AttachmentInfo att) {
         if (att.path == null || !new File(att.path).exists()) return;
         if (att.isImage()) {
+            // Все уже скачанные картинки этого письма — для листания свайпами.
+            ArrayList<String> paths = new ArrayList<String>();
+            ArrayList<String> names = new ArrayList<String>();
+            int index = 0;
+            if (msg != null) {
+                for (AttachmentInfo a : db.attachments(msg.id)) {
+                    if (!a.isImage() || !a.downloaded()) continue;
+                    if (a.id == att.id) index = paths.size();
+                    paths.add(a.path);
+                    names.add(a.name == null ? "" : a.name);
+                }
+            }
+            if (paths.isEmpty()) {
+                paths.add(att.path);
+                names.add(att.name == null ? "" : att.name);
+            }
             Intent i = new Intent(this, PhotoActivity.class);
-            i.putExtra(PhotoActivity.EXTRA_PATH, att.path);
-            i.putExtra(PhotoActivity.EXTRA_NAME, att.name);
+            i.putStringArrayListExtra(PhotoActivity.EXTRA_PATHS, paths);
+            i.putStringArrayListExtra(PhotoActivity.EXTRA_NAMES, names);
+            i.putExtra(PhotoActivity.EXTRA_INDEX, index);
             try {
                 startActivity(i);
             } catch (Exception e) {
@@ -1752,8 +1821,159 @@ public class ChatActivity extends Activity {
                 .show();
     }
 
+    /**
+     * Кнопка отправки: короткий тап — отправить текст, удержание 1 секунду —
+     * запись голосового. Отпускание сразу прикрепляет запись без подтверждения.
+     */
+    private boolean onSendTouch(MotionEvent e) {
+        int action = e.getActionMasked();
+        if (action == MotionEvent.ACTION_DOWN) {
+            sendDown = true;
+            sendLong = false;
+            ui.removeCallbacks(sendHoldRunnable);
+            ui.postDelayed(sendHoldRunnable, 1000);
+            return true;
+        }
+        if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+            sendDown = false;
+            ui.removeCallbacks(sendHoldRunnable);
+            if (holdRecording) {
+                finishHoldRecording();
+            } else if (action == MotionEvent.ACTION_UP && !sendLong) {
+                send();
+            }
+            sendLong = false;
+            return true;
+        }
+        return true;
+    }
+
+    private void beginHoldRecording() {
+        if (voiceRunning) return;
+        vibrate();
+        holdRecording = true;
+        showHoldOverlay();
+        startRecording(holdTimer, holdHint);
+        if (!voiceRunning) {
+            hideHoldOverlay();
+            return;
+        }
+        showRecordingIcon(true);
+    }
+
+    private void finishHoldRecording() {
+        if (!voiceRunning) {
+            hideHoldOverlay();
+            return;
+        }
+        stopRecording();
+        hideHoldOverlay();
+        File vf = voiceFile;
+        voiceFile = null;
+        if (vf == null || !vf.exists() || vf.length() < 256) {
+            if (vf != null) vf.delete();
+            Toast.makeText(this, L.t("Запись слишком короткая"), Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (addPending(vf)) {
+            renderAttachList();
+            Toast.makeText(this, L.t("Голосовое прикреплено"), Toast.LENGTH_SHORT).show();
+        } else {
+            vf.delete();
+        }
+    }
+
+    private void vibrate() {
+        try {
+            Vibrator v = (Vibrator) getSystemService(VIBRATOR_SERVICE);
+            if (v == null || !v.hasVibrator()) return;
+            if (Build.VERSION.SDK_INT >= 26) {
+                v.vibrate(VibrationEffect.createOneShot(35, VibrationEffect.DEFAULT_AMPLITUDE));
+            } else {
+                v.vibrate(35);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void showRecordingIcon(boolean on) {
+        if (sendEmoji != null) sendEmoji.setVisibility(on ? View.VISIBLE : View.GONE);
+        if (btnSendIcon != null) btnSendIcon.setVisibility(on ? View.INVISIBLE : View.VISIBLE);
+    }
+
+    private void showHoldOverlay() {
+        holdOverlay = new Dialog(this);
+        holdOverlay.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        holdOverlay.setCancelable(false);
+
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setGravity(Gravity.CENTER);
+        int pad = Ui.dp(this, 22);
+        box.setPadding(pad, pad, pad, pad);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(0xF21C1C1E);
+        bg.setCornerRadius(Ui.dp(this, 20));
+        box.setBackground(bg);
+
+        TextView icon = new TextView(this);
+        icon.setText("🎙️");
+        icon.setTextSize(42);
+        icon.setGravity(Gravity.CENTER);
+        box.addView(icon);
+
+        holdTimer = new TextView(this);
+        holdTimer.setText("0:00");
+        holdTimer.setTextSize(28);
+        holdTimer.setTypeface(holdTimer.getTypeface(), android.graphics.Typeface.BOLD);
+        holdTimer.setTextColor(Color.WHITE);
+        holdTimer.setGravity(Gravity.CENTER);
+        holdTimer.setPadding(0, Ui.dp(this, 6), 0, Ui.dp(this, 4));
+        box.addView(holdTimer);
+
+        holdHint = new TextView(this);
+        holdHint.setText(L.t("Идёт запись. Отпустите — прикрепится."));
+        holdHint.setTextSize(12);
+        holdHint.setTextColor(0xCCFFFFFF);
+        holdHint.setGravity(Gravity.CENTER);
+        box.addView(holdHint);
+
+        holdOverlay.setContentView(box);
+        holdOverlay.show();
+        Window w = holdOverlay.getWindow();
+        if (w != null) {
+            w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            // Оверлей не должен забирать палец у кнопки: запись идёт, пока её держат.
+            w.addFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                    | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+                    | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+                    | WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+            WindowManager.LayoutParams lp = w.getAttributes();
+            lp.dimAmount = 0.45f;
+            w.setAttributes(lp);
+            w.setLayout((int) (getResources().getDisplayMetrics().widthPixels * 0.72f),
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
+            w.setGravity(Gravity.CENTER);
+        }
+    }
+
+    private void hideHoldOverlay() {
+        if (holdOverlay != null) {
+            try {
+                holdOverlay.dismiss();
+            } catch (Throwable ignored) {
+            }
+            holdOverlay = null;
+        }
+        holdTimer = null;
+        holdHint = null;
+        holdRecording = false;
+        showRecordingIcon(false);
+    }
+
     /** Голосовое сообщение: запись с микрофона, затем отправка вложением. */
     private void startVoiceMessage() {
+        pendingHoldPermission = false;
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
                 != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_MIC);
@@ -1861,6 +2081,7 @@ public class ChatActivity extends Activity {
             Toast.makeText(this, L.t("Не удалось начать запись: ") + e.getMessage(),
                     Toast.LENGTH_LONG).show();
             if (voiceDialog != null) voiceDialog.dismiss();
+            hideHoldOverlay();
         }
     }
 
@@ -1890,6 +2111,7 @@ public class ChatActivity extends Activity {
             voiceFile.delete();
             voiceFile = null;
         }
+        hideHoldOverlay();
     }
 
     private void sendVoiceAttachment() {
@@ -1921,9 +2143,22 @@ public class ChatActivity extends Activity {
             }
         }
         if (req == REQ_MIC) {
+            boolean hold = pendingHoldPermission;
+            pendingHoldPermission = false;
             if (res.length > 0 && res[0] == PackageManager.PERMISSION_GRANTED) {
-                showVoiceDialog();
+                if (hold) {
+                    if (sendDown) {
+                        beginHoldRecording();
+                    } else {
+                        sendLong = false;
+                        Toast.makeText(this, L.t("Удерживайте кнопку снова"),
+                                Toast.LENGTH_SHORT).show();
+                    }
+                } else {
+                    showVoiceDialog();
+                }
             } else {
+                sendLong = false;
                 Toast.makeText(this, L.t("Нет разрешения на микрофон"),
                         Toast.LENGTH_SHORT).show();
             }

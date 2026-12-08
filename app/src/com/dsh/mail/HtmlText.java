@@ -72,19 +72,33 @@ public final class HtmlText {
                 p.attr("style", (st.length() == 0 ? "" : st + ";")
                         + "max-width:100%!important;word-wrap:break-word;overflow-wrap:anywhere;");
             }
+            // Фиксированные ширины в inline-стилях сильнее нашей таблицы стилей,
+            // поэтому убираем их у блочных элементов, оставляя max-width.
+            for (Element e : d.select("body,div,table,td,th,center")) {
+                String st = e.attr("style");
+                if (st.length() == 0) continue;
+                st = st.replaceAll("(?i)(^|;)\\s*(?:min-)?width\\s*:[^;]*;?", "$1");
+                e.attr("style", st);
+            }
             d.select("meta[name=viewport]").remove();
             d.head().prependElement("meta").attr("name", "viewport")
                     .attr("content", "width=device-width, initial-scale=1, maximum-scale=3");
             d.head().appendElement("style").appendText(
-                    "html,body{margin:0;padding:0;background:#fff;color:#111;}"
-                            + "body{padding:10px 12px 24px;font:16px/1.45 -apple-system,Roboto,sans-serif;"
-                            + "overflow-wrap:anywhere;}"
+                    "html,body{width:100%!important;max-width:100%!important;margin:0!important;"
+                            + "padding:0!important;background:#fff;color:#111;overflow-x:hidden!important;}"
+                            + "body{padding:10px 12px 24px!important;font:16px/1.45 -apple-system,"
+                            + "Roboto,sans-serif!important;overflow-wrap:anywhere!important;"
+                            + "word-wrap:break-word!important;}"
+                            + "*,*::before,*::after{max-width:100%!important;box-sizing:border-box!important;}"
+                            + "table,td,th,div,img,p,span{min-width:0!important;}"
+                            + "table{width:100%!important;max-width:100%!important;table-layout:fixed!important;}"
+                            + "td,th,div,p,span{white-space:normal!important;overflow-wrap:anywhere!important;"
+                            + "word-wrap:break-word!important;}"
                             + "img{max-width:100%!important;height:auto!important;}"
-                            + "table{max-width:100%!important;width:100%!important;}"
-                            + "pre{white-space:pre-wrap;word-wrap:break-word;}"
+                            + "pre{white-space:pre-wrap!important;word-wrap:break-word!important;}"
                             + "blockquote{margin:0 0 0 6px;padding-left:10px;border-left:3px solid #d0d0d0;"
                             + "color:#555;}"
-                            + "a{color:#2b6cb0;}");
+                            + "a{color:#2b6cb0;overflow-wrap:anywhere;}");
             return d.outerHtml();
         } catch (Throwable e) {
             return legacyClean(html);

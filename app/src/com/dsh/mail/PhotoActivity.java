@@ -2,10 +2,13 @@ package com.dsh.mail;
 
 import android.animation.ValueAnimator;
 import android.app.Activity;
+import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Color;
 import android.graphics.Matrix;
+import android.graphics.drawable.ColorDrawable;
+import android.net.Uri;
 import android.os.Bundle;
 import android.view.GestureDetector;
 import android.view.Gravity;
@@ -13,18 +16,36 @@ import android.view.MotionEvent;
 import android.view.ScaleGestureDetector;
 import android.view.View;
 import android.view.ViewGroup;
+import android.webkit.MimeTypeMap;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.TextView;
+import android.widget.Toast;
 
-/** Полноэкранный просмотр картинки из вложения: щипок и двойной тап для масштаба. */
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.util.ArrayList;
+
+/** Полноэкранный просмотр картинок: свайп между фото, щипок и двойной тап. */
 public class PhotoActivity extends Activity {
 
     public static final String EXTRA_PATH = "path";
     public static final String EXTRA_NAME = "name";
+    public static final String EXTRA_PATHS = "paths";
+    public static final String EXTRA_NAMES = "names";
+    public static final String EXTRA_INDEX = "index";
 
     private ImageView image;
     private TextView name;
+    private TextView counter;
+
+    private ArrayList<String> paths = new ArrayList<String>();
+    private ArrayList<String> names = new ArrayList<String>();
+    private int position;
+    private int loadToken;
 
     private final Matrix matrix = new Matrix();
     private float fitScale = 1f;
@@ -44,8 +65,20 @@ public class PhotoActivity extends Activity {
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
-        String path = getIntent().getStringExtra(EXTRA_PATH);
-        String title = getIntent().getStringExtra(EXTRA_NAME);
+
+        ArrayList<String> extraPaths = getIntent().getStringArrayListExtra(EXTRA_PATHS);
+        ArrayList<String> extraNames = getIntent().getStringArrayListExtra(EXTRA_NAMES);
+        if (extraPaths != null && !extraPaths.isEmpty()) {
+            paths = extraPaths;
+            if (extraNames != null) names = extraNames;
+        } else {
+            String path = getIntent().getStringExtra(EXTRA_PATH);
+            if (path != null) paths.add(path);
+            String title = getIntent().getStringExtra(EXTRA_NAME);
+            if (title != null) names.add(title);
+        }
+        position = getIntent().getIntExtra(EXTRA_INDEX, 0);
+        if (position < 0 || position >= paths.size()) position = 0;
 
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(Color.BLACK);
@@ -67,29 +100,50 @@ public class PhotoActivity extends Activity {
         close.setTextColor(Color.WHITE);
         close.setGravity(Gravity.CENTER);
         close.setBackgroundResource(R.drawable.chip_bg);
-        close.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                finish();
-            }
-        });
+        close.setOnClickListener(v -> finish());
         root.addView(close);
 
-        if (title != null && title.length() > 0) {
-            name = new TextView(this);
-            FrameLayout.LayoutParams nlp = new FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            nlp.gravity = Gravity.BOTTOM | Gravity.LEFT;
-            nlp.leftMargin = dp(14);
-            nlp.bottomMargin = dp(16);
-            name.setLayoutParams(nlp);
-            name.setText(title);
-            name.setTextSize(12);
-            name.setTextColor(Color.WHITE);
-            name.setBackgroundResource(R.drawable.chip_bg);
-            name.setPadding(dp(10), dp(6), dp(10), dp(6));
-            root.addView(name);
-        }
+        TextView share = new TextView(this);
+        FrameLayout.LayoutParams slp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(44));
+        slp.gravity = Gravity.TOP | Gravity.RIGHT;
+        slp.rightMargin = dp(10);
+        slp.topMargin = dp(10);
+        share.setLayoutParams(slp);
+        share.setText("⤴  " + L.t("Поделиться"));
+        share.setTextSize(13);
+        share.setTextColor(Color.WHITE);
+        share.setGravity(Gravity.CENTER);
+        share.setPadding(dp(14), 0, dp(14), 0);
+        share.setBackgroundResource(R.drawable.chip_bg);
+        share.setOnClickListener(v -> shareCurrent());
+        root.addView(share);
+
+        name = new TextView(this);
+        FrameLayout.LayoutParams nlp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        nlp.gravity = Gravity.BOTTOM | Gravity.LEFT;
+        nlp.leftMargin = dp(14);
+        nlp.bottomMargin = dp(16);
+        nlp.rightMargin = dp(70);
+        name.setLayoutParams(nlp);
+        name.setTextSize(12);
+        name.setTextColor(Color.WHITE);
+        name.setBackgroundResource(R.drawable.chip_bg);
+        name.setPadding(dp(10), dp(6), dp(10), dp(6));
+        root.addView(name);
+
+        counter = new TextView(this);
+        FrameLayout.LayoutParams clp2 = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        clp2.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
+        clp2.bottomMargin = dp(18);
+        counter.setLayoutParams(clp2);
+        counter.setTextSize(12);
+        counter.setTextColor(Color.WHITE);
+        counter.setBackgroundResource(R.drawable.chip_bg);
+        counter.setPadding(dp(10), dp(5), dp(10), dp(5));
+        root.addView(counter);
 
         TextView hint = new TextView(this);
         FrameLayout.LayoutParams hlp = new FrameLayout.LayoutParams(
@@ -98,14 +152,14 @@ public class PhotoActivity extends Activity {
         hlp.rightMargin = dp(14);
         hlp.bottomMargin = dp(16);
         hint.setLayoutParams(hlp);
-        hint.setText("⤢  " + L.t("Двойной тап или щипок — масштаб"));
+        hint.setText("⇆  " + L.t("Свайп — листать"));
         hint.setTextSize(11);
         hint.setTextColor(0x99FFFFFF);
         root.addView(hint);
 
         setContentView(root);
         setupGestures();
-        load(path);
+        showAt(position);
     }
 
     private void setupGestures() {
@@ -132,6 +186,20 @@ public class PhotoActivity extends Activity {
                 } else {
                     animateTo(fitScale * 2.6f, e.getX(), e.getY());
                 }
+                return true;
+            }
+
+            @Override
+            public boolean onFling(MotionEvent e1, MotionEvent e2, float vx, float vy) {
+                if (e1 == null || e2 == null) return false;
+                // Листаем только когда фото не увеличено: иначе жест уходит в панораму.
+                if (scale > fitScale * 1.01f) return false;
+                float dx = e2.getX() - e1.getX();
+                float dy = e2.getY() - e1.getY();
+                if (Math.abs(dx) < dp(55) || Math.abs(dx) < Math.abs(dy) * 1.4f) return false;
+                if (Math.abs(vx) < dp(120)) return false;
+                if (dx < 0) showAt(position + 1);
+                else showAt(position - 1);
                 return true;
             }
         });
@@ -161,6 +229,78 @@ public class PhotoActivity extends Activity {
                 return true;
             }
         });
+    }
+
+    private void showAt(int index) {
+        if (paths.isEmpty()) return;
+        if (index < 0 || index >= paths.size()) return;
+        if (index == position && drawableW > 0) return;
+        position = index;
+        loadToken++;
+        drawableW = 0;
+        drawableH = 0;
+        scale = 1f;
+        fitScale = 1f;
+        tx = 0;
+        ty = 0;
+        matrix.reset();
+        image.setImageDrawable(null);
+        image.setImageMatrix(matrix);
+        String title = names.size() > position ? names.get(position) : "";
+        name.setText(title == null ? "" : title);
+        name.setVisibility(title == null || title.length() == 0 ? View.GONE : View.VISIBLE);
+        counter.setText((position + 1) + " / " + paths.size());
+        counter.setVisibility(paths.size() > 1 ? View.VISIBLE : View.GONE);
+        load(paths.get(position), loadToken);
+    }
+
+    private void shareCurrent() {
+        if (position < 0 || position >= paths.size()) return;
+        File f = new File(paths.get(position));
+        if (!f.exists()) {
+            Toast.makeText(this, L.t("Файл не найден"), Toast.LENGTH_SHORT).show();
+            return;
+        }
+        try {
+            Uri uri = shareUri(f);
+            String mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext(f.getName()));
+            if (mime == null || !mime.startsWith("image/")) mime = "image/*";
+            Intent i = new Intent(Intent.ACTION_SEND);
+            i.setType(mime);
+            i.putExtra(Intent.EXTRA_STREAM, uri);
+            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivity(Intent.createChooser(i, L.t("Поделиться изображением")));
+        } catch (Exception e) {
+            Toast.makeText(this, L.t("Не удалось поделиться: ") + e.getMessage(),
+                    Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private String ext(String s) {
+        int dot = s.lastIndexOf('.');
+        return dot < 0 ? "" : s.substring(dot + 1).toLowerCase(java.util.Locale.ROOT);
+    }
+
+    private Uri shareUri(File f) throws Exception {
+        File attDir = new File(getFilesDir(), "att");
+        File parent = f.getParentFile();
+        if (parent != null && parent.getAbsolutePath().equals(attDir.getAbsolutePath())) {
+            return Uri.parse("content://" + AttachProvider.AUTHORITY + "/att/"
+                    + Uri.encode(f.getName()));
+        }
+        File shareDir = new File(getCacheDir(), "share");
+        if (!shareDir.exists()) shareDir.mkdirs();
+        File copy = new File(shareDir, f.getName());
+        if (!copy.exists() || copy.length() != f.length()) {
+            try (InputStream in = new FileInputStream(f);
+                 OutputStream out = new FileOutputStream(copy)) {
+                byte[] buf = new byte[8192];
+                int n;
+                while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+            }
+        }
+        return Uri.parse("content://" + AttachProvider.AUTHORITY + "/share/"
+                + Uri.encode(copy.getName()));
     }
 
     private void applyMatrix() {
@@ -193,6 +333,7 @@ public class PhotoActivity extends Activity {
 
     private void animateTo(final float targetScale, final float fx, final float fy) {
         final float startScale = scale;
+        if (startScale <= 0) return;
         final float startTx = tx;
         final float startTy = ty;
         if (animator != null) animator.cancel();
@@ -214,7 +355,7 @@ public class PhotoActivity extends Activity {
         animator.start();
     }
 
-    private void load(final String path) {
+    private void load(final String path, final int token) {
         if (path == null) return;
         final int w = getResources().getDisplayMetrics().widthPixels;
         final int h = getResources().getDisplayMetrics().heightPixels;
@@ -240,6 +381,10 @@ public class PhotoActivity extends Activity {
                 runOnUiThread(new Runnable() {
                     @Override
                     public void run() {
+                        if (token != loadToken) {
+                            if (out != null) out.recycle();
+                            return;
+                        }
                         if (out != null) {
                             image.setImageBitmap(out);
                             drawableW = out.getWidth();
@@ -259,5 +404,4 @@ public class PhotoActivity extends Activity {
             }
         }).start();
     }
-
 }
