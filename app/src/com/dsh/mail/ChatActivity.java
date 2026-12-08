@@ -1939,9 +1939,9 @@ public class ChatActivity extends Activity {
         box.addView(holdHint);
 
         holdOverlay.setContentView(box);
-        holdOverlay.show();
         Window w = holdOverlay.getWindow();
         if (w != null) {
+            // Флаги ставим до show(), иначе окно успеет забрать фокус и оборвать жест.
             w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
             // Оверлей не должен забирать палец у кнопки: запись идёт, пока её держат.
             w.addFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
@@ -1955,6 +1955,7 @@ public class ChatActivity extends Activity {
                     ViewGroup.LayoutParams.WRAP_CONTENT);
             w.setGravity(Gravity.CENTER);
         }
+        holdOverlay.show();
     }
 
     private void hideHoldOverlay() {
