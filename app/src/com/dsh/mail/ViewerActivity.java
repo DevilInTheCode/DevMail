@@ -39,16 +39,18 @@ public class ViewerActivity extends Activity {
             scroll.setVisibility(View.GONE);
             web.setVisibility(View.VISIBLE);
             WebSettings s = web.getSettings();
-            // Оригинал показываем как есть, но без скриптов и внешних
-            // запросов: письмо не должно ничего подгружать и трекать.
+            // Скрипты, фреймы и пиксели слежения вырезаны Jsoup, картинки
+            // сжимаются по ширине экрана — телефонная вёрстка без горизонтального скролла.
             s.setJavaScriptEnabled(false);
             s.setBlockNetworkLoads(true);
             s.setAllowFileAccess(false);
             s.setSupportZoom(true);
             s.setBuiltInZoomControls(true);
             s.setDisplayZoomControls(false);
+            s.setLoadWithOverviewMode(true);
+            s.setUseWideViewPort(true);
             web.setBackgroundColor(0xFFFFFFFF);
-            web.loadDataWithBaseURL(null, html, "text/html", "UTF-8", null);
+            web.loadDataWithBaseURL(null, HtmlText.mobile(html), "text/html", "UTF-8", null);
         } else {
             tv.setText(text);
         }

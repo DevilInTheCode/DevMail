@@ -1,6 +1,7 @@
 package com.dsh.mail;
 
 import android.app.Activity;
+import android.content.ClipData;
 import android.content.Intent;
 import android.os.Bundle;
 import android.os.Handler;
@@ -24,6 +25,8 @@ import java.util.Locale;
 public class ComposeActivity extends Activity {
 
     private static final int REQ_ATTACH = 22;
+    private static final int MAX_ATTACH = 10;
+    private static final long MAX_ATTACH_BYTES = 25L * 1024L * 1024L;
 
     private Db db;
     private List<Account> accounts = new ArrayList<Account>();
@@ -83,7 +86,7 @@ public class ComposeActivity extends Activity {
             for (String p : presetPaths) {
                 if (p == null || p.length() == 0) continue;
                 File f = new File(p);
-                if (f.exists() && f.length() > 0) pendingAttach.add(f);
+                if (f.exists() && f.length() > 0) addAttach(f);
             }
             showAttachNames();
         }
@@ -111,10 +114,32 @@ public class ComposeActivity extends Activity {
         }
     }
 
+    private long attachBytes() {
+        long n = 0;
+        for (File f : pendingAttach) n += Math.max(0, f.length());
+        return n;
+    }
+
+    private boolean addAttach(File f) {
+        if (f == null || !f.exists() || f.length() <= 0) return false;
+        if (pendingAttach.size() >= MAX_ATTACH) {
+            Toast.makeText(this, L.t("Максимум 10 вложений"), Toast.LENGTH_SHORT).show();
+            return false;
+        }
+        if (attachBytes() + f.length() > MAX_ATTACH_BYTES) {
+            Toast.makeText(this, L.t("Общий размер вложений — не больше 25 МБ"),
+                    Toast.LENGTH_SHORT).show();
+            return false;
+        }
+        pendingAttach.add(f);
+        return true;
+    }
+
     private void pick() {
         Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         i.addCategory(Intent.CATEGORY_OPENABLE);
         i.setType("*/*");
+        i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
         try {
             startActivityForResult(i, REQ_ATTACH);
         } catch (Exception e) {
@@ -125,13 +150,27 @@ public class ComposeActivity extends Activity {
     @Override
     protected void onActivityResult(int req, int res, Intent data) {
         super.onActivityResult(req, res, data);
-        if (req != REQ_ATTACH || res != RESULT_OK || data == null || data.getData() == null) return;
+        if (req != REQ_ATTACH || res != RESULT_OK || data == null) return;
+        if (data.getClipData() != null && data.getClipData().getItemCount() > 1) {
+            ClipData clip = data.getClipData();
+            for (int i = 0; i < clip.getItemCount(); i++) {
+                if (pendingAttach.size() >= MAX_ATTACH) break;
+                File copied = Util.copyToCache(this, clip.getItemAt(i).getUri(), "send");
+                if (copied != null && !addAttach(copied)) copied.delete();
+            }
+            showAttachNames();
+            return;
+        }
+        if (data.getData() == null) return;
         File copied = Util.copyToCache(this, data.getData(), "send");
         if (copied == null) {
             Toast.makeText(this, L.t("Не удалось прочитать файл"), Toast.LENGTH_SHORT).show();
             return;
         }
-        pendingAttach.add(copied);
+        if (!addAttach(copied)) {
+            copied.delete();
+            return;
+        }
         showAttachNames();
     }
 

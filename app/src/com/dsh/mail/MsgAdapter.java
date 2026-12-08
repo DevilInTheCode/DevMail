@@ -76,15 +76,44 @@ public class MsgAdapter extends BaseAdapter {
     /** Кнопки/превью вложений под текстом пузыря. */
     private void bindAttachments(final View v, final MailMessage m) {
         LinearLayout box = (LinearLayout) v.findViewById(R.id.attBox);
-        if (box == null) return;
+        LinearLayout media = (LinearLayout) v.findViewById(R.id.mediaBox);
+        if (box == null || media == null) return;
         box.removeAllViews();
+        media.removeAllViews();
         List<AttachmentInfo> list = atts.get(m.id);
         if (list == null || list.isEmpty()) {
             box.setVisibility(View.GONE);
+            media.setVisibility(View.GONE);
             return;
+        }
+        // Скачанные фото собираем в один коллаж над текстом (как в Telegram),
+        // остальные файлы остаются строками под текстом.
+        final List<AttachmentInfo> photos = new ArrayList<AttachmentInfo>();
+        for (AttachmentInfo a : list) {
+            if (a.isImage() && a.downloaded()) photos.add(a);
+        }
+        if (!photos.isEmpty()) {
+            int width = Math.min(ctx.getResources().getDisplayMetrics().widthPixels - dp(100), dp(300));
+            if (width < dp(160)) width = dp(160);
+            PhotoCollage pc = new PhotoCollage(ctx);
+            LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(
+                    width, ViewGroup.LayoutParams.WRAP_CONTENT);
+            plp.topMargin = dp(4);
+            plp.bottomMargin = dp(3);
+            pc.setLayoutParams(plp);
+            pc.setPhotos(photos, index -> {
+                if (onAttach != null && index >= 0 && index < photos.size()) {
+                    onAttach.onAttach(m, photos.get(index));
+                }
+            });
+            media.addView(pc);
+            media.setVisibility(View.VISIBLE);
+        } else {
+            media.setVisibility(View.GONE);
         }
         box.setVisibility(View.VISIBLE);
         for (final AttachmentInfo a : list) {
+            if (photos.contains(a)) continue;
             if (a.isAudio()) {
                 if (a.downloaded()) {
                     VoiceView vv = new VoiceView(ctx, a.path);
@@ -116,24 +145,7 @@ public class MsgAdapter extends BaseAdapter {
                 }
                 continue;
             }
-            if (a.isImage() && a.downloaded()) {
-                ImageView iv = new ImageView(ctx);
-                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                        dp(200), ViewGroup.LayoutParams.WRAP_CONTENT);
-                lp.topMargin = dp(4);
-                iv.setLayoutParams(lp);
-                iv.setAdjustViewBounds(true);
-                iv.setMaxHeight(dp(260));
-                iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
-                iv.setBackgroundResource(R.drawable.att_img_bg);
-                Bitmap bm = AttachStore.thumb(a, dp(240));
-                if (bm != null) iv.setImageBitmap(bm);
-                else iv.setImageResource(android.R.drawable.ic_menu_gallery);
-                iv.setOnClickListener(x -> {
-                    if (onAttach != null) onAttach.onAttach(m, a);
-                });
-                box.addView(iv);
-            } else {
+            {
                 TextView row = new TextView(ctx);
                 LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -425,6 +437,12 @@ public class MsgAdapter extends BaseAdapter {
         bindAttachments(v, m);
         TextView meta = (TextView) v.findViewById(R.id.meta);
         meta.setText(Ui.timeShort(m.date));
+        TextView dateMeta = (TextView) v.findViewById(R.id.dateMeta);
+        if (dateMeta != null) {
+            boolean today = Ui.sameDay(System.currentTimeMillis(), m.date);
+            dateMeta.setText(today ? "" : Ui.dateShort(m.date));
+            dateMeta.setVisibility(today ? View.GONE : View.VISIBLE);
+        }
 
         TextView state = (TextView) v.findViewById(R.id.state);
         if (state != null) {

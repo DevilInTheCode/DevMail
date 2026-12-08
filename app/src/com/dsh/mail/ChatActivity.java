@@ -76,6 +76,8 @@ public class ChatActivity extends Activity {
     private TextView chatEmpty;
     private EditText input;
     private ImageView btnAttach;
+    private static final int MAX_ATTACH = 10;
+    private static final long MAX_ATTACH_BYTES = 25L * 1024L * 1024L;
     private final List<File> pendingAttach = new ArrayList<File>();
     private MediaRecorder recorder;
     private File voiceFile;
@@ -1896,9 +1898,10 @@ public class ChatActivity extends Activity {
             Toast.makeText(this, L.t("Запись не получилась"), Toast.LENGTH_SHORT).show();
             return;
         }
-        pendingAttach.add(voiceFile);
+        File vf = voiceFile;
         voiceFile = null;
-        renderAttachList();
+        if (addPending(vf)) renderAttachList();
+        else if (vf != null) vf.delete();
         Toast.makeText(this, L.t("Голосовое прикреплено — нажмите «Отправить»"),
                 Toast.LENGTH_SHORT).show();
         if (voiceDialog != null) voiceDialog.dismiss();
@@ -1931,8 +1934,9 @@ public class ChatActivity extends Activity {
         Intent i = new Intent(Intent.ACTION_GET_CONTENT);
         i.addCategory(Intent.CATEGORY_OPENABLE);
         i.setType("image/*");
+        i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
         try {
-            startActivityForResult(Intent.createChooser(i, L.t("Изображение")), REQ_GALLERY);
+            startActivityForResult(i, REQ_GALLERY);
         } catch (Exception e) {
             Toast.makeText(this, L.t("Нет приложения галереи"), Toast.LENGTH_SHORT).show();
         }
@@ -1981,6 +1985,7 @@ public class ChatActivity extends Activity {
         Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         i.addCategory(Intent.CATEGORY_OPENABLE);
         i.setType("*/*");
+        i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
         try {
             startActivityForResult(i, REQ_FILE);
         } catch (Exception e) {
@@ -2014,8 +2019,8 @@ public class ChatActivity extends Activity {
             File shot = cameraFile;
             cameraFile = null;
             if (res == RESULT_OK && shot != null && shot.length() > 0) {
-                pendingAttach.add(shot);
-                renderAttachList();
+                if (addPending(shot)) renderAttachList();
+                else shot.delete();
             } else if (shot != null) {
                 shot.delete();
             }
@@ -2043,9 +2048,9 @@ public class ChatActivity extends Activity {
                     }
                 }
             }
-            if (saved) {
-                pendingAttach.add(shot);
-                renderAttachList();
+            if (saved && shot != null) {
+                if (addPending(shot)) renderAttachList();
+                else shot.delete();
             } else if (shot != null) {
                 shot.delete();
             }
@@ -2061,11 +2066,23 @@ public class ChatActivity extends Activity {
         }
         if (res != RESULT_OK) return;
         Uri uri = data == null ? null : data.getData();
-        if (uri == null) return;
         if (req == REQ_EXPORT) {
+            if (uri == null) return;
             saveExport(uri);
             return;
         }
+        if ((req == REQ_FILE || req == REQ_GALLERY) && data != null
+                && data.getClipData() != null
+                && (data.getClipData().getItemCount() > 1 || data.getData() == null)) {
+            ClipData clip = data.getClipData();
+            for (int i = 0; i < clip.getItemCount(); i++) {
+                if (pendingAttach.size() >= MAX_ATTACH) break;
+                attachFromUri(clip.getItemAt(i).getUri(),
+                        req == REQ_GALLERY ? "photo.jpg" : "file");
+            }
+            return;
+        }
+        if (uri == null) return;
         if (req == REQ_FILE) {
             attachFromUri(uri, "file");
         } else if (req == REQ_GALLERY) {
@@ -2092,6 +2109,28 @@ public class ChatActivity extends Activity {
             } catch (Throwable ignored) {
             }
         }
+    }
+
+    private long pendingBytes() {
+        long n = 0;
+        for (File f : pendingAttach) n += Math.max(0, f.length());
+        return n;
+    }
+
+    /** Общие лимиты: не больше 10 файлов и 25 МБ суммарно. */
+    private boolean addPending(File f) {
+        if (f == null || !f.exists() || f.length() <= 0) return false;
+        if (pendingAttach.size() >= MAX_ATTACH) {
+            Toast.makeText(this, L.t("Максимум 10 вложений"), Toast.LENGTH_SHORT).show();
+            return false;
+        }
+        if (pendingBytes() + f.length() > MAX_ATTACH_BYTES) {
+            Toast.makeText(this, L.t("Общий размер вложений — не больше 25 МБ"),
+                    Toast.LENGTH_SHORT).show();
+            return false;
+        }
+        pendingAttach.add(f);
+        return true;
     }
 
     /** Список прикреплённых файлов над полем ввода: имя, размер и крестик удаления. */
@@ -2213,7 +2252,10 @@ public class ChatActivity extends Activity {
             while ((n = in.read(buf)) > 0) fos.write(buf, 0, n);
             in.close();
             fos.close();
-            pendingAttach.add(out);
+            if (!addPending(out)) {
+                out.delete();
+                return;
+            }
             renderAttachList();
         } catch (Exception e) {
             Toast.makeText(this, L.t("Не удалось прочитать файл"), Toast.LENGTH_SHORT).show();

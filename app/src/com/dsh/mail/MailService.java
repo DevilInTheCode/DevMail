@@ -663,7 +663,7 @@ public final class MailService {
 
         String htmlSrc = html.toString();
         String body = plain.toString().trim();
-        if (body.length() == 0) body = htmlToText(htmlSrc);
+        if (body.length() == 0) body = HtmlText.text(htmlSrc);
         boolean anyHeader = hdr(src, "From").length() > 0 || hdr(src, "To").length() > 0
                 || hdr(src, "Subject").length() > 0;
         if (!anyHeader && body.length() == 0 && atts.isEmpty()) {
@@ -1137,20 +1137,7 @@ public final class MailService {
     }
 
     static String htmlToText(String html) {
-        if (html == null || html.length() == 0) return "";
-        String s = html.replaceAll("(?is)<(script|style)[^>]*>.*?</\\1>", " ");
-        s = s.replaceAll("(?i)<br\\s*/?>", "\n");
-        s = s.replaceAll("(?i)</p>", "\n\n");
-        s = s.replaceAll("(?i)</div>", "\n");
-        s = s.replaceAll("(?i)</tr>", "\n");
-        s = s.replaceAll("(?i)</li>", "\n");
-        s = s.replaceAll("<[^>]+>", " ");
-        s = s.replace("&nbsp;", " ").replace("&amp;", "&").replace("&lt;", "<")
-                .replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'")
-                .replace("&laquo;", "«").replace("&raquo;", "»").replace("&mdash;", "—");
-        s = s.replaceAll("[ \\t]+", " ");
-        s = s.replaceAll("\\n{3,}", "\n\n");
-        return s.trim();
+        return HtmlText.text(html);
     }
 
     // ---------------- отправка ----------------

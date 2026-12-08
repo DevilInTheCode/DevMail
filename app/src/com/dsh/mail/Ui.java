@@ -158,6 +158,10 @@ public final class Ui {
         return DateFormat.format("HH:mm", ts).toString();
     }
 
+    public static String dateShort(long ts) {
+        return DateFormat.format("dd.MM.yyyy", ts).toString();
+    }
+
     public static boolean sameDay(long a, long b) {
         Calendar ca = Calendar.getInstance();
         ca.setTimeInMillis(a);
