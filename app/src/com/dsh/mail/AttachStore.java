@@ -359,6 +359,12 @@ public class AttachStore {
         }
     }
 
+    /** Уже декодированная миниатюра из памяти; null — надо декодировать. */
+    public static Bitmap cachedThumb(AttachmentInfo a, int maxPx) {
+        if (a == null || a.path == null) return null;
+        return cache().get(a.path + "@" + maxPx);
+    }
+
     /** Миниатюра для пузыря; null — файла нет или это не картинка. */
     public static Bitmap thumb(AttachmentInfo a, int maxPx) {
         if (a == null || !a.downloaded()) return null;

@@ -188,19 +188,23 @@ public class AttachSheet {
         LinearLayout quick = new LinearLayout(a);
         quick.setOrientation(LinearLayout.HORIZONTAL);
         quick.setGravity(Gravity.CENTER_VERTICAL);
-        quick.setPadding(dp(14), 0, dp(14), dp(6));
+        quick.setPadding(dp(14), dp(2), dp(14), dp(8));
         column.addView(quick, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        quick.addView(chip("📷  " + L.t("Камера"), v -> {
+        TextView camera = chip("📷  " + L.t("Камера"), v -> {
             dismiss();
             if (listener != null) listener.onCamera();
-        }), new LinearLayout.LayoutParams(0, dp(34), 1f));
+        });
+        camera.setTextSize(15);
+        quick.addView(camera, new LinearLayout.LayoutParams(0, dp(48), 1f));
         View spacer = new View(a);
-        quick.addView(spacer, new LinearLayout.LayoutParams(dp(8), 1));
-        quick.addView(chip("🎤  " + L.t("Голосовое"), v -> {
+        quick.addView(spacer, new LinearLayout.LayoutParams(dp(10), 1));
+        TextView voice = chip("🎤  " + L.t("Голосовое"), v -> {
             dismiss();
             if (listener != null) listener.onVoice();
-        }), new LinearLayout.LayoutParams(0, dp(34), 1f));
+        });
+        voice.setTextSize(15);
+        quick.addView(voice, new LinearLayout.LayoutParams(0, dp(48), 1f));
 
         content = new FrameLayout(a);
         column.addView(content, new LinearLayout.LayoutParams(
@@ -299,7 +303,7 @@ public class AttachSheet {
         v.setGravity(Gravity.CENTER);
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(Ui.attr(a, R.attr.c_chip));
-        bg.setCornerRadius(dp(18));
+        bg.setCornerRadius(dp(24));
         v.setBackground(bg);
         v.setOnClickListener(click);
         return v;
@@ -345,6 +349,12 @@ public class AttachSheet {
     }
 
     private void switchTab(int tab) {
+        if (tab == TAB_FILE) {
+            // Вкладка «Файл» — это сразу системный выбор документов, как в Telegram.
+            dismiss();
+            if (listener != null) listener.onFile();
+            return;
+        }
         if (current == tab) return;
         if (current == TAB_MUSIC) stopPreview();
         current = tab;

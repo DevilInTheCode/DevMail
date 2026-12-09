@@ -11,6 +11,9 @@ import android.view.View;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 
 /**
  * Коллаж фотографий по геометрии Telegram: 1 — целиком, 2–10 — плитки
@@ -27,14 +30,20 @@ public class PhotoCollage extends View {
 
     private final List<AttachmentInfo> photos = new ArrayList<AttachmentInfo>();
     private final List<Bitmap> bitmaps = new ArrayList<Bitmap>();
+    private final List<Future<?>> jobs = new ArrayList<Future<?>>();
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
     private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path clip = new Path();
     private final RectF rect = new RectF();
+    private final Paint placeholderPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private OnOpen onOpen;
     private float totalHeightRatio = 1f;
     private int gap;
     private int radius;
+    private boolean[] loading = new boolean[0];
+    private boolean[] failed = new boolean[0];
+    private int generation;
+    private static ExecutorService thumbPool;
 
     public PhotoCollage(Context c) {
         super(c);
@@ -45,15 +54,30 @@ public class PhotoCollage extends View {
     }
 
     public void setPhotos(List<AttachmentInfo> list, OnOpen open) {
+        for (Future<?> f : jobs) f.cancel(true);
+        jobs.clear();
         photos.clear();
         bitmaps.clear();
         if (list != null) photos.addAll(list);
-        int screen = getResources().getDisplayMetrics().widthPixels;
-        int thumb = photos.size() == 1
+        final int count = photos.size();
+        loading = new boolean[count];
+        failed = new boolean[count];
+        final int screen = getResources().getDisplayMetrics().widthPixels;
+        final int thumb = count == 1
                 ? Math.max(Ui.dp(getContext(), 320), screen)
                 : Ui.dp(getContext(), 360);
-        for (AttachmentInfo a : photos) {
-            bitmaps.add(AttachStore.thumb(a, thumb));
+        generation++;
+        final int gen = generation;
+        for (int i = 0; i < count; i++) {
+            AttachmentInfo a = photos.get(i);
+            Bitmap cached = a.downloaded() ? AttachStore.cachedThumb(a, thumb) : null;
+            bitmaps.add(cached);
+            if (cached == null && a.downloaded()) {
+                loading[i] = true;
+                loadThumbAsync(a, i, thumb, gen);
+            } else if (cached == null) {
+                failed[i] = true;
+            }
         }
         onOpen = open;
         calculate();
@@ -61,13 +85,61 @@ public class PhotoCollage extends View {
         invalidate();
     }
 
+    private static synchronized ExecutorService pool() {
+        if (thumbPool == null) {
+            thumbPool = Executors.newFixedThreadPool(2, r -> {
+                Thread t = new Thread(r, "collage-thumb");
+                t.setDaemon(true);
+                return t;
+            });
+        }
+        return thumbPool;
+    }
+
+    private void loadThumbAsync(final AttachmentInfo a, final int index,
+                                final int thumbPx, final int gen) {
+        Future<?> job = pool().submit(() -> {
+            Bitmap bm = null;
+            try {
+                bm = AttachStore.thumb(a, thumbPx);
+            } catch (Throwable ignored) {
+            }
+            final Bitmap out = bm;
+            post(() -> {
+                if (gen != generation || index >= bitmaps.size()) return;
+                loading[index] = false;
+                if (out != null && !out.isRecycled()) {
+                    bitmaps.set(index, out);
+                } else {
+                    failed[index] = true;
+                }
+                calculate();
+                requestLayout();
+                invalidate();
+            });
+        });
+        jobs.add(job);
+    }
+
+    /** Пропорции фото: сначала по уже загруженному превью, потом по данным вложения. */
+    private float aspectFor(int index) {
+        Bitmap b = index < bitmaps.size() ? bitmaps.get(index) : null;
+        if (b != null && !b.isRecycled() && b.getWidth() > 0 && b.getHeight() > 0) {
+            return b.getWidth() / (float) b.getHeight();
+        }
+        AttachmentInfo a = index < photos.size() ? photos.get(index) : null;
+        if (a != null && a.width > 0 && a.height > 0) {
+            return a.width / (float) a.height;
+        }
+        return 1f;
+    }
+
     private int heightFor(int w) {
         int n = photos.size();
         if (n == 0) return 0;
         if (n == 1) {
-            Bitmap b = bitmaps.isEmpty() ? null : bitmaps.get(0);
-            float ratio = b != null && b.getWidth() > 0
-                    ? b.getHeight() / (float) b.getWidth() : 0.72f;
+            float ar = aspectFor(0);
+            float ratio = ar > 0.01f ? 1f / ar : 0.72f;
             return Math.max(Ui.dp(getContext(), 80), Math.round(w * ratio));
         }
         int h = Math.round(w * totalHeightRatio);
@@ -126,9 +198,7 @@ public class PhotoCollage extends View {
         StringBuilder kinds = new StringBuilder();
         boolean force = false;
         for (int i = 0; i < n; i++) {
-            Bitmap b = i < bitmaps.size() ? bitmaps.get(i) : null;
-            float ar = b != null && b.getHeight() > 0
-                    ? b.getWidth() / (float) b.getHeight() : 1f;
+            float ar = aspectFor(i);
             ratios[i] = ar;
             maxAspect = Math.max(maxAspect, ar);
             average += ar;
@@ -364,15 +434,51 @@ public class PhotoCollage extends View {
         }
         if (tilesNormalized.length == 0) return out;
         int half = gap / 2;
+        // По вертикали раскладываем по реальной высоте вью, а не по ширине:
+        // иначе при округлении или минимальной высоте внизу остаётся полоса,
+        // и плитки выглядят «не растянутыми на 100%».
+        float yScale = h / Math.max(0.001f, totalHeightRatio);
         for (int i = 0; i < out.length; i++) {
             Tile t = tilesNormalized[i];
             int x = Math.round(w * t.left) + (t.leftEdge ? 0 : half);
-            int y = Math.round(w * t.top) + (t.topEdge ? 0 : half);
+            int y = Math.round(yScale * t.top) + (t.topEdge ? 0 : half);
             int rw = Math.round(w * t.w) - (t.leftEdge ? 0 : half) - (t.rightEdge ? 0 : half);
-            int rh = Math.round(w * t.h) - (t.topEdge ? 0 : half) - (t.bottomEdge ? 0 : half);
+            int rh = Math.round(yScale * t.h) - (t.topEdge ? 0 : half) - (t.bottomEdge ? 0 : half);
             out[i] = new RectF(x, y, x + Math.max(1, rw), y + Math.max(1, rh));
         }
         return out;
+    }
+
+    /** Чёрная плитка с песочными часами, пока превью декодируется. */
+    private void drawPlaceholder(Canvas c, RectF r, int index) {
+        placeholderPaint.setStyle(Paint.Style.FILL);
+        placeholderPaint.setColor(0xFF0E1013);
+        c.drawRect(r, placeholderPaint);
+
+        float s = Math.min(r.width(), r.height()) * 0.17f;
+        s = Math.max(Ui.dp(getContext(), 7), Math.min(s, Ui.dp(getContext(), 24)));
+        float cx = r.centerX();
+        float cy = r.centerY();
+        boolean bad = index < failed.length && failed[index];
+        if (bad) {
+            placeholderPaint.setStyle(Paint.Style.FILL);
+            placeholderPaint.setColor(0xFFB56A5A);
+            placeholderPaint.setTextAlign(Paint.Align.CENTER);
+            placeholderPaint.setTextSize(s * 1.6f);
+            Paint.FontMetrics fm = placeholderPaint.getFontMetrics();
+            c.drawText("!", cx, cy - (fm.ascent + fm.descent) / 2f, placeholderPaint);
+            return;
+        }
+        placeholderPaint.setStyle(Paint.Style.STROKE);
+        placeholderPaint.setStrokeWidth(Math.max(Ui.dp(getContext(), 1f), s * 0.13f));
+        placeholderPaint.setStrokeCap(Paint.Cap.ROUND);
+        placeholderPaint.setColor(0xFFD8B46A);
+        // Песочные часы: две горизонтальные крышки и перекрещенные стенки.
+        c.drawLine(cx - s, cy - s, cx + s, cy - s, placeholderPaint);
+        c.drawLine(cx - s, cy + s, cx + s, cy + s, placeholderPaint);
+        c.drawLine(cx - s, cy - s, cx + s, cy + s, placeholderPaint);
+        c.drawLine(cx + s, cy - s, cx - s, cy + s, placeholderPaint);
+        placeholderPaint.setStyle(Paint.Style.FILL);
     }
 
     private void drawTile(Canvas c, RectF r, Bitmap b, boolean single) {
@@ -406,7 +512,8 @@ public class PhotoCollage extends View {
         for (int i = 0; i < rects.length; i++) {
             if (rects[i] == null) continue;
             Bitmap b = i < bitmaps.size() ? bitmaps.get(i) : null;
-            drawTile(c, rects[i], b, single);
+            if (b == null || b.isRecycled()) drawPlaceholder(c, rects[i], i);
+            else drawTile(c, rects[i], b, single);
         }
         c.restore();
         paint.setStyle(Paint.Style.STROKE);
