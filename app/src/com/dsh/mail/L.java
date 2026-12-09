@@ -565,6 +565,8 @@ public final class L {
         DICT.put("Просмотреть HTML", "View HTML");
         DICT.put("Текст скопирован", "Text copied");
         DICT.put("новых UID: ", "new UIDs: ");
+        DICT.put("Фото", "Photo");
+        DICT.put("Файл", "File");
         DICT.put("Галерея", "Gallery");
         DICT.put("Музыка", "Music");
         DICT.put("Голосовое", "Voice");

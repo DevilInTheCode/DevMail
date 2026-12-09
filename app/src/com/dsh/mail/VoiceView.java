@@ -11,7 +11,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
-import android.widget.ProgressBar;
+import android.widget.SeekBar;
 import android.widget.TextView;
 
 import java.util.Locale;
@@ -28,15 +28,17 @@ public class VoiceView extends LinearLayout {
 
     private final String path;
     private final ImageView icon;
-    private final ProgressBar bar;
+    private final SeekBar bar;
     private final TextView label;
     private int durationMs;
+    private int pendingSeek;
+    private boolean seeking;
     private boolean prepared;
 
     private final Runnable tick = new Runnable() {
         @Override
         public void run() {
-            if (playing != VoiceView.this || player == null) return;
+            if (playing != VoiceView.this || player == null || seeking) return;
             try {
                 int pos = player.getCurrentPosition();
                 int dur = player.getDuration();
@@ -53,10 +55,14 @@ public class VoiceView extends LinearLayout {
     };
 
     public VoiceView(Context c, String audioPath) {
-        this(c, audioPath, null);
+        this(c, audioPath, null, null);
     }
 
     public VoiceView(Context c, String audioPath, String kindEmoji) {
+        this(c, audioPath, kindEmoji, null);
+    }
+
+    public VoiceView(Context c, String audioPath, String kindEmoji, String title) {
         super(c);
         path = audioPath;
         setOrientation(HORIZONTAL);
@@ -93,21 +99,62 @@ public class VoiceView extends LinearLayout {
         mlp.leftMargin = Ui.dp(c, 8);
         mid.setLayoutParams(mlp);
 
+        if (title != null && title.length() > 0) {
+            TextView name = new TextView(c);
+            name.setText(title);
+            name.setTextSize(12);
+            name.setTextColor(Ui.attr(c, R.attr.c_text));
+            name.setSingleLine(true);
+            name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            mid.addView(name);
+        }
+
         label = new TextView(c);
-        label.setTextSize(12);
+        label.setTextSize(title != null && title.length() > 0 ? 10 : 12);
         label.setTextColor(Ui.attr(c, R.attr.c_text2));
         label.setText("0:00");
         mid.addView(label);
 
-        bar = new ProgressBar(c, null, android.R.attr.progressBarStyleHorizontal);
+        bar = new SeekBar(c);
         LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
-                LayoutParams.MATCH_PARENT, Ui.dp(c, 3));
-        blp.topMargin = Ui.dp(c, 4);
+                LayoutParams.MATCH_PARENT, Ui.dp(c, 24));
+        blp.topMargin = Ui.dp(c, 1);
         bar.setLayoutParams(blp);
         bar.setMax(100);
         bar.setProgress(0);
+        bar.setPadding(0, 0, 0, 0);
+        bar.setSplitTrack(false);
         bar.setProgressTintList(ColorStateList.valueOf(Ui.attr(c, R.attr.c_accent)));
+        bar.setThumbTintList(ColorStateList.valueOf(Ui.attr(c, R.attr.c_accent)));
         bar.setProgressBackgroundTintList(ColorStateList.valueOf(Ui.attr(c, R.attr.c_divider)));
+        bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar sb, int progress, boolean fromUser) {
+                if (!fromUser) return;
+                pendingSeek = progress;
+                if (durationMs > 0) {
+                    label.setText(fmt(progress) + " / " + fmt(durationMs));
+                }
+                if (player != null && playing == VoiceView.this) {
+                    try {
+                        player.seekTo(progress);
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
+
+            @Override
+            public void onStartTrackingTouch(SeekBar sb) {
+                seeking = true;
+                H.removeCallbacks(tick);
+            }
+
+            @Override
+            public void onStopTrackingTouch(SeekBar sb) {
+                seeking = false;
+                if (playing == VoiceView.this) H.post(tick);
+            }
+        });
         mid.addView(bar);
         addView(mid);
 
@@ -168,6 +215,12 @@ public class VoiceView extends LinearLayout {
             player.setOnPreparedListener(mp -> {
                 durationMs = mp.getDuration();
                 bar.setMax(Math.max(1, durationMs));
+                if (pendingSeek > 0) {
+                    try {
+                        mp.seekTo(pendingSeek);
+                    } catch (Throwable ignored) {
+                    }
+                }
                 mp.start();
                 icon.setImageResource(R.drawable.ic_pause);
                 playing = VoiceView.this;
@@ -199,6 +252,7 @@ public class VoiceView extends LinearLayout {
         player = null;
         if (playing == this) playing = null;
         icon.setImageResource(R.drawable.ic_play);
+        pendingSeek = 0;
         bar.setProgress(0);
         label.setText(fmt(durationMs));
     }

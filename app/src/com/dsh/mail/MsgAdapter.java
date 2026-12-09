@@ -2,13 +2,17 @@ package com.dsh.mail;
 
 import android.content.Context;
 import android.graphics.Bitmap;
+import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
 import android.text.Html;
 import android.text.Spannable;
 import android.text.SpannableStringBuilder;
 import android.text.Spanned;
+import android.text.TextUtils;
 import android.text.style.BackgroundColorSpan;
 import android.text.style.StyleSpan;
 import android.text.method.LinkMovementMethod;
+import android.view.Gravity;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -118,63 +122,133 @@ public class MsgAdapter extends BaseAdapter {
             if (photos.contains(a)) continue;
             if (a.isAudio()) {
                 if (a.downloaded()) {
-                    VoiceView vv = new VoiceView(ctx, a.path, a.emoji());
+                    VoiceView vv = new VoiceView(ctx, a.path, a.emoji(), a.name);
                     LinearLayout.LayoutParams vlp = new LinearLayout.LayoutParams(
                             dp(230), ViewGroup.LayoutParams.WRAP_CONTENT);
                     vlp.topMargin = dp(4);
                     vv.setLayoutParams(vlp);
                     box.addView(vv);
                 } else {
-                    TextView row = new TextView(ctx);
-                    LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                            ViewGroup.LayoutParams.WRAP_CONTENT,
-                            ViewGroup.LayoutParams.WRAP_CONTENT);
-                    lp.topMargin = dp(4);
-                    row.setLayoutParams(lp);
-                    row.setTextSize(13);
-                    row.setTextColor(Ui.attr(ctx, R.attr.c_text));
-                    row.setBackgroundResource(R.drawable.chip_bg);
-                    row.setPadding(dp(10), dp(7), dp(10), dp(7));
-                    StringBuilder sb = new StringBuilder(a.emoji()).append(" ").append(a.name);
-                    String sz = a.prettySize();
-                    if (sz.length() > 0) sb.append(" · ").append(sz);
-                    sb.append(" · ⬇ ").append(L.t("Загрузить"));
-                    row.setText(sb.toString());
-                    row.setOnClickListener(x -> {
-                        if (onAttach != null) onAttach.onAttach(m, a);
-                    });
-                    box.addView(row);
+                    addFileCard(box, m, a);
                 }
                 continue;
             }
-            {
-                TextView row = new TextView(ctx);
-                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                lp.topMargin = dp(4);
-                row.setLayoutParams(lp);
-                row.setTextSize(13);
-                row.setTextColor(Ui.attr(ctx, R.attr.c_text));
-                row.setBackgroundResource(R.drawable.chip_bg);
-                row.setPadding(dp(10), dp(7), dp(10), dp(7));
-                StringBuilder sb = new StringBuilder();
-                sb.append(a.emoji()).append(" ").append(a.name);
-                String sz = a.prettySize();
-                if (sz.length() > 0) sb.append(" · ").append(sz);
-                if (!a.downloaded()) sb.append(" · ⬇ ").append(L.t("Загрузить"));
-                row.setText(sb.toString());
-                row.setOnClickListener(x -> {
-                    if (a.isImage()) {
-                        if (onAttach != null) onAttach.onAttach(m, a);
-                    } else if (onFile != null) {
-                        onFile.onFile(m, a);
-                    } else if (onAttach != null) {
-                        onAttach.onAttach(m, a);
-                    }
-                });
-                box.addView(row);
-            }
+            addFileCard(box, m, a);
         }
+    }
+
+    /** Карточка файла: иконка типа, имя, размер и действие — вместо простой строки. */
+    private void addFileCard(LinearLayout box, final MailMessage m, final AttachmentInfo a) {
+        LinearLayout card = new LinearLayout(ctx);
+        card.setOrientation(LinearLayout.HORIZONTAL);
+        card.setGravity(Gravity.CENTER_VERTICAL);
+        card.setPadding(dp(8), dp(7), dp(10), dp(7));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Ui.attr(ctx, R.attr.c_chip));
+        bg.setCornerRadius(dp(14));
+        card.setBackground(bg);
+
+        int screen = ctx.getResources().getDisplayMetrics().widthPixels;
+        int width = Math.min(dp(252), Math.max(dp(176), screen - dp(112)));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                width, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(4);
+        card.setLayoutParams(lp);
+
+        TextView icon = new TextView(ctx);
+        icon.setText(fileIcon(a));
+        icon.setTextSize(18);
+        icon.setTextColor(Color.WHITE);
+        icon.setGravity(Gravity.CENTER);
+        GradientDrawable ib = new GradientDrawable();
+        ib.setColor(fileColor(a));
+        ib.setCornerRadius(dp(12));
+        icon.setBackground(ib);
+        LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(dp(42), dp(42));
+        ilp.rightMargin = dp(10);
+        card.addView(icon, ilp);
+
+        LinearLayout texts = new LinearLayout(ctx);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        card.addView(texts, tlp);
+
+        TextView title = new TextView(ctx);
+        title.setTextSize(13);
+        title.setTextColor(Ui.attr(ctx, R.attr.c_text));
+        title.setSingleLine(true);
+        title.setEllipsize(TextUtils.TruncateAt.END);
+        // Картинки не подписываем именем: имя видно при полноэкранном просмотре.
+        title.setText(a.isImage() ? L.t("Фото")
+                : (a.name == null || a.name.length() == 0 ? L.t("Файл") : a.name));
+        texts.addView(title);
+
+        String size = a.prettySize();
+        StringBuilder sub = new StringBuilder();
+        if (size.length() > 0) sub.append(size);
+        if (!a.downloaded()) {
+            if (sub.length() > 0) sub.append(" · ");
+            sub.append("⬇ ").append(L.t("Загрузить"));
+        } else if (a.isImage()) {
+            if (sub.length() > 0) sub.append(" · ");
+            sub.append(L.t("Фото"));
+        }
+        if (sub.length() > 0) {
+            TextView subText = new TextView(ctx);
+            subText.setTextSize(11);
+            subText.setTextColor(Ui.attr(ctx, R.attr.c_text2));
+            subText.setSingleLine(true);
+            subText.setEllipsize(TextUtils.TruncateAt.END);
+            subText.setText(sub.toString());
+            subText.setPadding(0, dp(2), 0, 0);
+            texts.addView(subText);
+        }
+
+        TextView action = new TextView(ctx);
+        action.setText(a.downloaded() ? "›" : "⬇");
+        action.setTextSize(a.downloaded() ? 20 : 16);
+        action.setTextColor(a.downloaded()
+                ? Ui.attr(ctx, R.attr.c_text2) : Ui.attr(ctx, R.attr.c_accent));
+        action.setGravity(Gravity.CENTER);
+        action.setPadding(dp(8), 0, 0, 0);
+        card.addView(action);
+
+        card.setOnClickListener(x -> {
+            if (a.isImage() || (a.isAudio() && !a.downloaded())) {
+                if (onAttach != null) onAttach.onAttach(m, a);
+            } else if (onFile != null) {
+                onFile.onFile(m, a);
+            } else if (onAttach != null) {
+                onAttach.onAttach(m, a);
+            }
+        });
+        box.addView(card);
+    }
+
+    private String fileIcon(AttachmentInfo a) {
+        if (a.isImage()) return "🖼";
+        if (a.isAudio()) return "🎵";
+        String n = a.name == null ? "" : a.name.toLowerCase(java.util.Locale.ROOT);
+        if (n.endsWith(".pdf")) return "📕";
+        if (n.endsWith(".doc") || n.endsWith(".docx") || n.endsWith(".rtf")) return "📄";
+        if (n.endsWith(".xls") || n.endsWith(".xlsx") || n.endsWith(".csv")) return "📊";
+        if (n.endsWith(".zip") || n.endsWith(".rar") || n.endsWith(".7z")
+                || n.endsWith(".gz") || n.endsWith(".tar")) return "🗜";
+        if (n.endsWith(".apk")) return "📦";
+        return "📎";
+    }
+
+    private int fileColor(AttachmentInfo a) {
+        if (a.isImage()) return 0xFF2B92F6;
+        if (a.isAudio()) return 0xFFF58E36;
+        String n = a.name == null ? "" : a.name.toLowerCase(java.util.Locale.ROOT);
+        if (n.endsWith(".pdf")) return 0xFFE05A5A;
+        if (n.endsWith(".xls") || n.endsWith(".xlsx") || n.endsWith(".csv")) return 0xFF2E9E6B;
+        if (n.endsWith(".zip") || n.endsWith(".rar") || n.endsWith(".7z")
+                || n.endsWith(".gz") || n.endsWith(".tar")) return 0xFF8A6BE8;
+        if (n.endsWith(".doc") || n.endsWith(".docx") || n.endsWith(".rtf")) return 0xFF3A7BD5;
+        return 0xFF24B3E7;
     }
 
     public void setSearchNeedle(String q) {

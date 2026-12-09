@@ -33,8 +33,10 @@ public class PhotoCollage extends View {
     private final List<Future<?>> jobs = new ArrayList<Future<?>>();
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
     private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint borderPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path clip = new Path();
     private final RectF rect = new RectF();
+    private final RectF dst = new RectF();
     private final Paint placeholderPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private OnOpen onOpen;
     private float totalHeightRatio = 1f;
@@ -490,9 +492,13 @@ public class PhotoCollage extends View {
         float dh = b.getHeight() * scale;
         float dx = r.left + (r.width() - dw) / 2f;
         float dy = r.top + (r.height() - dh) / 2f;
+        dst.set(dx, dy, dx + dw, dy + dh);
         c.save();
         c.clipRect(r);
-        c.drawBitmap(b, dx, dy, paint);
+        // Важно: drawBitmap(b, x, y, paint) рисует картинку в натуральную
+        // величину. Маленькое фото 244×206 оказывалось в уголке плитки.
+        // Масштабируем через dst-прямоугольник.
+        c.drawBitmap(b, null, dst, paint);
         c.restore();
     }
 
@@ -516,11 +522,10 @@ public class PhotoCollage extends View {
             else drawTile(c, rects[i], b, single);
         }
         c.restore();
-        paint.setStyle(Paint.Style.STROKE);
-        paint.setStrokeWidth(Ui.dp(getContext(), 0.5f));
-        paint.setColor(0x22000000);
-        c.drawRoundRect(rect, radius, radius, paint);
-        paint.setStyle(Paint.Style.FILL);
+        borderPaint.setStyle(Paint.Style.STROKE);
+        borderPaint.setStrokeWidth(Ui.dp(getContext(), 0.5f));
+        borderPaint.setColor(0x22000000);
+        c.drawRoundRect(rect, radius, radius, borderPaint);
     }
 
     @Override

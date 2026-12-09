@@ -94,6 +94,9 @@ public class PhotoActivity extends Activity {
         image.setLayoutParams(new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         image.setScaleType(ImageView.ScaleType.MATRIX);
+        image.addOnLayoutChangeListener((v, left, top, right, bottom, oleft, otop, oright, obottom) -> {
+            if (drawableW > 0 && drawableH > 0) fit();
+        });
         root.addView(image);
 
         // Верхняя панель: закрыть слева, счётчик по центру, поделиться справа.
