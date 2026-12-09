@@ -175,7 +175,9 @@ public class PhotoCollage extends View {
                     float w1 = Math.max(minH, Math.min(0.5f, round3(maxAspect * ratios[1])));
                     float h1 = round3(Math.min(maxAspect,
                             Math.min(w1 / ratios[1], w1 / ratios[2])));
-                    float h0 = Math.min(maxAspect, h1 * 2f);
+                    // Высокая плитка слева должна ровно закрыть две правые:
+                    // иначе под ней остаётся пустая полоса.
+                    float h0 = h1 * 2f;
                     float w0 = 1f - w1;
                     set(p[0], 0, 0, 0, 1, w0, h0);
                     set(p[1], 1, 1, 0, 0, w1, h1);
@@ -198,6 +200,13 @@ public class PhotoCollage extends View {
                     h1 = Math.max(minH, Math.min(maxAspect - h0, h1));
                     float w1 = Math.max(0.25f, round3(h1 * ratios[1]));
                     float w2 = Math.max(0.25f, round3(h1 * ratios[2]));
+                    // Три широких фото не должны суммарно вылезти за ширину:
+                    // оставляем третьей плите минимум 0.25 и ужимаем первые две.
+                    if (w1 + w2 > 0.75f) {
+                        float sum = w1 + w2;
+                        w1 = 0.75f * w1 / sum;
+                        w2 = 0.75f * w2 / sum;
+                    }
                     float w3 = 1f - w1 - w2;
                     set(p[1], 0, 0, 1, 1, w1, h1);
                     set(p[2], 1, 1, 1, 1, w2, h1);
@@ -301,14 +310,27 @@ public class PhotoCollage extends View {
                 if (prev.minY <= cur.minY && prev.maxY >= cur.minY
                         && prev.maxX < cur.minX) left += prev.w;
             }
-            // Высота над плиткой — сумма всех плиток, которые заканчиваются
-            // выше и перекрывают её колонку (включая широкую плитку сверху).
-            for (Tile prev : p) {
-                if (prev == cur) continue;
-                if (prev.maxY < cur.minY
-                        && prev.minX <= cur.minX && prev.maxX >= cur.minX) {
-                    top += prev.h;
+            // Высота над плиткой — сумма высот строк выше. В строке может
+            // быть несколько плиток одной высоты, поэтому берём высоту один
+            // раз; для «высокой» плитки слева (3n/4n) строку задаёт соседняя
+            // обычная плитка, а не её удвоенная высота.
+            for (int row = 0; row < cur.minY; row++) {
+                float rowH = -1f;
+                for (Tile prev : p) {
+                    if (prev.minY == row && prev.maxY == row) {
+                        rowH = prev.h;
+                        break;
+                    }
                 }
+                if (rowH <= 0f) {
+                    for (Tile prev : p) {
+                        if (prev.minY == row) {
+                            rowH = prev.h;
+                            break;
+                        }
+                    }
+                }
+                if (rowH > 0f) top += rowH;
             }
             cur.left = left;
             cur.top = top;
