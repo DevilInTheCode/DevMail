@@ -3,7 +3,6 @@ package com.dsh.mail;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
-import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.RectF;
@@ -14,15 +13,17 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Один прямоугольник с фотографиями без полей: 1 — целиком во всю ширину,
- * 2 — рядом, 3 — большая слева и две справа, 4 — сетка 2×2, 5–10 — ровные ряды
- * по три. Несколько фото обрезаются по центру, чтобы заполнить ячейки.
+ * Коллаж фотографий по геометрии Telegram: 1 — целиком, 2–10 — плитки
+ * с учётом пропорций, причёсанные в общий прямоугольник. Одиночное фото
+ * не обрезается; несколько фото заполняют ячейки по центру.
  */
 public class PhotoCollage extends View {
 
     public interface OnOpen {
         void onOpen(int index);
     }
+
+    private static final int MAX_TILES = 10;
 
     private final List<AttachmentInfo> photos = new ArrayList<AttachmentInfo>();
     private final List<Bitmap> bitmaps = new ArrayList<Bitmap>();
@@ -31,12 +32,14 @@ public class PhotoCollage extends View {
     private final Path clip = new Path();
     private final RectF rect = new RectF();
     private OnOpen onOpen;
-    private int[] cells = new int[0];
+    private float totalHeightRatio = 1f;
+    private int gap;
     private int radius;
 
     public PhotoCollage(Context c) {
         super(c);
-        radius = Ui.dp(c, 12);
+        gap = Ui.dp(c, 2);
+        radius = Ui.dp(c, 14);
         fill.setColor(0xFF20242A);
         setLayerType(View.LAYER_TYPE_SOFTWARE, null);
     }
@@ -45,30 +48,30 @@ public class PhotoCollage extends View {
         photos.clear();
         bitmaps.clear();
         if (list != null) photos.addAll(list);
-        int px = getResources().getDisplayMetrics().widthPixels;
-        int thumbPx = photos.size() == 1 ? Math.max(Ui.dp(getContext(), 320), px) : Ui.dp(getContext(), 320);
+        int screen = getResources().getDisplayMetrics().widthPixels;
+        int thumb = photos.size() == 1
+                ? Math.max(Ui.dp(getContext(), 320), screen)
+                : Ui.dp(getContext(), 360);
         for (AttachmentInfo a : photos) {
-            bitmaps.add(AttachStore.thumb(a, thumbPx));
+            bitmaps.add(AttachStore.thumb(a, thumb));
         }
         onOpen = open;
+        calculate();
         requestLayout();
         invalidate();
     }
 
     private int heightFor(int w) {
-        int n = Math.max(1, photos.size());
+        int n = photos.size();
+        if (n == 0) return 0;
         if (n == 1) {
             Bitmap b = bitmaps.isEmpty() ? null : bitmaps.get(0);
             float ratio = b != null && b.getWidth() > 0
                     ? b.getHeight() / (float) b.getWidth() : 0.72f;
-            // Одиночное фото не режем: высота по натуральным пропорциям.
             return Math.max(Ui.dp(getContext(), 80), Math.round(w * ratio));
         }
-        if (n == 2) return Math.round(w * 0.62f);
-        if (n == 3) return Math.round(w * 0.76f);
-        if (n == 4) return w;
-        int rows = (n + 2) / 3;
-        return Math.min(Ui.dp(getContext(), 460), Math.round(w * rows / 3f));
+        int h = Math.round(w * totalHeightRatio);
+        return Math.max(Ui.dp(getContext(), 120), h);
     }
 
     @Override
@@ -78,50 +81,291 @@ public class PhotoCollage extends View {
         setMeasuredDimension(w, heightFor(w));
     }
 
-    private void layoutCells(int w, int h) {
-        int n = photos.size();
-        cells = new int[n * 4];
-        if (n == 0) return;
-        if (n == 1) {
-            setCell(0, 0, 0, w, h);
-        } else if (n == 2) {
-            int half = w / 2;
-            setCell(0, 0, 0, half, h);
-            setCell(1, half, 0, w - half, h);
-        } else if (n == 3) {
-            int left = Math.round(w * 0.66f);
-            int top = h / 2;
-            setCell(0, 0, 0, left, h);
-            setCell(1, left, 0, w - left, top);
-            setCell(2, left, top, w - left, h - top);
-        } else if (n == 4) {
-            int cx = w / 2;
-            int cy = h / 2;
-            setCell(0, 0, 0, cx, cy);
-            setCell(1, cx, 0, w - cx, cy);
-            setCell(2, 0, cy, cx, h - cy);
-            setCell(3, cx, cy, w - cx, h - cy);
-        } else {
-            int rows = (n + 2) / 3;
-            int rowH = h / rows;
-            int idx = 0;
-            for (int r = 0; r < rows; r++) {
-                int count = Math.min(3, n - idx);
-                int cw = w / count;
-                for (int c = 0; c < count; c++) {
-                    int x = c * cw;
-                    setCell(idx, x, r * rowH, (c == count - 1 ? w : x + cw) - x, rowH);
-                    idx++;
-                }
-            }
+    // =====================================================================
+    // Геометрия (адаптация MessageObject.GroupedMessages / GroupedMessageLayout)
+    // =====================================================================
+
+    private static class Tile {
+        int minX, maxX, minY, maxY;
+        float w, h;
+        float left, top;
+        boolean leftEdge, rightEdge, topEdge, bottomEdge;
+    }
+
+    private static class Attempt {
+        final int[] lines;
+        final float[] heights;
+
+        Attempt(int[] lines, float[] heights) {
+            this.lines = lines;
+            this.heights = heights;
         }
     }
 
-    private void setCell(int i, int x, int y, int w, int h) {
-        cells[i * 4] = x;
-        cells[i * 4 + 1] = y;
-        cells[i * 4 + 2] = w;
-        cells[i * 4 + 3] = h;
+    private static float round3(float v) {
+        return Math.round(v * 1000f) / 1000f;
+    }
+
+    private static float multiHeight(float[] ratios, int start, int end) {
+        float sum = 0;
+        for (int i = start; i < end; i++) sum += ratios[i];
+        return 1f / Math.max(0.001f, sum);
+    }
+
+    private void calculate() {
+        int n = Math.min(photos.size(), MAX_TILES);
+        if (n == 0) return;
+        if (n == 1) {
+            totalHeightRatio = 0.72f;
+            return;
+        }
+
+        float maxAspect = 1f;
+        float average = 1f;
+        float[] ratios = new float[n];
+        StringBuilder kinds = new StringBuilder();
+        boolean force = false;
+        for (int i = 0; i < n; i++) {
+            Bitmap b = i < bitmaps.size() ? bitmaps.get(i) : null;
+            float ar = b != null && b.getHeight() > 0
+                    ? b.getWidth() / (float) b.getHeight() : 1f;
+            ratios[i] = ar;
+            maxAspect = Math.max(maxAspect, ar);
+            average += ar;
+            if (ar > 2f) force = true;
+            if (ar > 1.2f) kinds.append('w');
+            else if (ar < 0.8f) kinds.append('n');
+            else kinds.append('q');
+        }
+        average /= n;
+
+        Tile[] p = new Tile[n];
+        for (int i = 0; i < n; i++) p[i] = new Tile();
+        float minH = 1f / 3f;
+
+        if (!force && (n == 2 || n == 3 || n == 4)) {
+            String k = kinds.toString();
+            if (n == 2) {
+                if (k.equals("ww") && average > 1.4f * maxAspect
+                        && Math.abs(ratios[1] - ratios[0]) < 0.2f) {
+                    float h = round3(Math.min(1f / ratios[0],
+                            Math.min(1f / ratios[1], maxAspect / 2f)));
+                    set(p[0], 0, 0, 0, 0, 1f, h);
+                    set(p[1], 0, 0, 1, 1, 1f, h);
+                } else if (k.equals("ww") || k.equals("qq")) {
+                    float w = 0.5f;
+                    float h = round3(Math.min(w / ratios[0],
+                            Math.min(w / ratios[1], maxAspect)));
+                    set(p[0], 0, 0, 0, 0, w, h);
+                    set(p[1], 1, 1, 0, 0, w, h);
+                } else {
+                    float w0 = Math.max(0.4f, round3(0.5f / ratios[1] * ratios[0]));
+                    float w1 = 1f - w0;
+                    if (w1 < 0.4f) {
+                        w1 = 0.4f;
+                        w0 = 0.6f;
+                    }
+                    float h = round3(Math.min(w0 / ratios[0],
+                            Math.min(w1 / ratios[1], maxAspect)));
+                    set(p[0], 0, 0, 0, 0, w0, h);
+                    set(p[1], 1, 1, 0, 0, w1, h);
+                }
+            } else if (n == 3) {
+                if (k.startsWith("n")) {
+                    float w1 = Math.max(minH, Math.min(0.5f, round3(maxAspect * ratios[1])));
+                    float h1 = round3(Math.min(maxAspect,
+                            Math.min(w1 / ratios[1], w1 / ratios[2])));
+                    float h0 = Math.min(maxAspect, h1 * 2f);
+                    float w0 = 1f - w1;
+                    set(p[0], 0, 0, 0, 1, w0, h0);
+                    set(p[1], 1, 1, 0, 0, w1, h1);
+                    set(p[2], 1, 1, 1, 1, w1, h1);
+                } else {
+                    float h0 = round3(Math.min(1f / ratios[0], maxAspect * 0.66f));
+                    set(p[0], 0, 1, 0, 0, 1f, h0);
+                    float w1 = 0.5f;
+                    float h1 = Math.min(maxAspect - h0,
+                            round3(Math.min(w1 / ratios[1], w1 / ratios[2])));
+                    if (h1 < minH) h1 = minH;
+                    set(p[1], 0, 0, 1, 1, w1, h1);
+                    set(p[2], 1, 1, 1, 1, w1, h1);
+                }
+            } else {
+                if (k.equals("wwww") || k.startsWith("w")) {
+                    float h0 = round3(Math.min(1f / ratios[0], maxAspect * 0.66f));
+                    set(p[0], 0, 2, 0, 0, 1f, h0);
+                    float h1 = round3(1f / (ratios[1] + ratios[2] + ratios[3]));
+                    h1 = Math.max(minH, Math.min(maxAspect - h0, h1));
+                    float w1 = Math.max(0.25f, round3(h1 * ratios[1]));
+                    float w2 = Math.max(0.25f, round3(h1 * ratios[2]));
+                    float w3 = 1f - w1 - w2;
+                    set(p[1], 0, 0, 1, 1, w1, h1);
+                    set(p[2], 1, 1, 1, 1, w2, h1);
+                    set(p[3], 2, 2, 1, 1, w3, h1);
+                } else {
+                    float w0 = Math.max(0.4f, round3(maxAspect * ratios[0]));
+                    float w1 = 1f - w0;
+                    float h1 = Math.max(minH, round3(w1 / ratios[1]));
+                    float h2 = Math.max(minH, round3(w1 / ratios[2]));
+                    float h3 = Math.max(minH, round3(w1 / ratios[3]));
+                    float total = h1 + h2 + h3;
+                    set(p[0], 0, 0, 0, 2, w0, total);
+                    set(p[1], 1, 1, 0, 0, w1, h1);
+                    set(p[2], 1, 1, 1, 1, w1, h2);
+                    set(p[3], 1, 1, 2, 2, w1, h3);
+                }
+            }
+        } else {
+            float[] cropped = new float[n];
+            for (int i = 0; i < n; i++) {
+                cropped[i] = average > 1.1f ? Math.max(1f, ratios[i]) : Math.min(1f, ratios[i]);
+                cropped[i] = Math.max(0.66667f, Math.min(1.7f, cropped[i]));
+            }
+            List<Attempt> attempts = new ArrayList<Attempt>();
+            for (int a = 1; a < n; a++) {
+                int b = n - a;
+                if (a > 3 || b > 3) continue;
+                attempts.add(new Attempt(new int[]{a, b},
+                        new float[]{multiHeight(cropped, 0, a),
+                                multiHeight(cropped, a, n)}));
+            }
+            for (int a = 1; a < n - 1; a++) {
+                for (int b = 1; b < n - a; b++) {
+                    int c = n - a - b;
+                    if (a > 3 || b > 3 || c > 3) continue;
+                    attempts.add(new Attempt(new int[]{a, b, c},
+                            new float[]{multiHeight(cropped, 0, a),
+                                    multiHeight(cropped, a, a + b),
+                                    multiHeight(cropped, a + b, n)}));
+                }
+            }
+            for (int a = 1; a < n - 2; a++) {
+                for (int b = 1; b < n - a; b++) {
+                    for (int c = 1; c < n - a - b; c++) {
+                        int d = n - a - b - c;
+                        if (a > 3 || b > 3 || c > 3 || d > 3) continue;
+                        attempts.add(new Attempt(new int[]{a, b, c, d},
+                                new float[]{multiHeight(cropped, 0, a),
+                                        multiHeight(cropped, a, a + b),
+                                        multiHeight(cropped, a + b, a + b + c),
+                                        multiHeight(cropped, a + b + c, n)}));
+                    }
+                }
+            }
+            Attempt best = null;
+            float bestDiff = 0f;
+            float maxHeight = maxAspect * 4f / 3f;
+            for (Attempt at : attempts) {
+                float total = 0;
+                float minLine = Float.MAX_VALUE;
+                for (float h : at.heights) {
+                    total += h;
+                    minLine = Math.min(minLine, h);
+                }
+                float diff = Math.abs(total - maxHeight);
+                if (at.lines.length > 1 && at.lines[0] > at.lines[1]) diff *= 1.5f;
+                if (at.lines.length > 2 && at.lines[1] > at.lines[2]) diff *= 1.5f;
+                if (at.lines.length > 3 && at.lines[2] > at.lines[3]) diff *= 1.5f;
+                if (minLine < minH) diff *= 1.5f;
+                if (best == null || diff < bestDiff) {
+                    best = at;
+                    bestDiff = diff;
+                }
+            }
+            if (best != null) {
+                int index = 0;
+                for (int row = 0; row < best.lines.length; row++) {
+                    int count = best.lines[row];
+                    float h = best.heights[row];
+                    float rest = 1f;
+                    for (int c = 0; c < count; c++) {
+                        float w = cropped[index] * h;
+                        rest -= w;
+                        if (c == count - 1) w += rest;
+                        set(p[index], c, c, row, row, w, h);
+                        index++;
+                    }
+                }
+            }
+        }
+
+        int maxRow = 0;
+        for (Tile t : p) maxRow = Math.max(maxRow, t.maxY);
+        totalHeightRatio = 0f;
+        for (int i = 0; i < n; i++) {
+            Tile cur = p[i];
+            float left = 0f;
+            float top = 0f;
+            for (int j = 0; j < i; j++) {
+                Tile prev = p[j];
+                if (prev.minY <= cur.minY && prev.maxY >= cur.minY
+                        && prev.maxX < cur.minX) left += prev.w;
+            }
+            // Высота над плиткой — сумма всех плиток, которые заканчиваются
+            // выше и перекрывают её колонку (включая широкую плитку сверху).
+            for (Tile prev : p) {
+                if (prev == cur) continue;
+                if (prev.maxY < cur.minY
+                        && prev.minX <= cur.minX && prev.maxX >= cur.minX) {
+                    top += prev.h;
+                }
+            }
+            cur.left = left;
+            cur.top = top;
+            totalHeightRatio = Math.max(totalHeightRatio, top + cur.h);
+            cur.leftEdge = cur.left <= 0.005f;
+            cur.rightEdge = cur.left + cur.w >= 0.995f;
+            cur.topEdge = cur.minY == 0;
+            cur.bottomEdge = cur.maxY == maxRow;
+        }
+        this.tilesNormalized = p;
+        if (totalHeightRatio <= 0f) totalHeightRatio = 1f;
+    }
+
+    private Tile[] tilesNormalized = new Tile[0];
+
+    private void set(Tile t, int minX, int maxX, int minY, int maxY, float w, float h) {
+        t.minX = minX;
+        t.maxX = maxX;
+        t.minY = minY;
+        t.maxY = maxY;
+        t.w = w;
+        t.h = h;
+    }
+
+    private RectF[] buildRects(int w, int h) {
+        int n = photos.size();
+        RectF[] out = new RectF[Math.min(n, MAX_TILES)];
+        if (n == 1) {
+            out[0] = new RectF(0, 0, w, h);
+            return out;
+        }
+        if (tilesNormalized.length == 0) return out;
+        int half = gap / 2;
+        for (int i = 0; i < out.length; i++) {
+            Tile t = tilesNormalized[i];
+            int x = Math.round(w * t.left) + (t.leftEdge ? 0 : half);
+            int y = Math.round(w * t.top) + (t.topEdge ? 0 : half);
+            int rw = Math.round(w * t.w) - (t.leftEdge ? 0 : half) - (t.rightEdge ? 0 : half);
+            int rh = Math.round(w * t.h) - (t.topEdge ? 0 : half) - (t.bottomEdge ? 0 : half);
+            out[i] = new RectF(x, y, x + Math.max(1, rw), y + Math.max(1, rh));
+        }
+        return out;
+    }
+
+    private void drawTile(Canvas c, RectF r, Bitmap b, boolean single) {
+        if (b == null || b.isRecycled() || r.width() <= 0 || r.height() <= 0) return;
+        float scale = single
+                ? Math.min(r.width() / b.getWidth(), r.height() / b.getHeight())
+                : Math.max(r.width() / b.getWidth(), r.height() / b.getHeight());
+        float dw = b.getWidth() * scale;
+        float dh = b.getHeight() * scale;
+        float dx = r.left + (r.width() - dw) / 2f;
+        float dy = r.top + (r.height() - dh) / 2f;
+        c.save();
+        c.clipRect(r);
+        c.drawBitmap(b, dx, dy, paint);
+        c.restore();
     }
 
     @Override
@@ -129,35 +373,20 @@ public class PhotoCollage extends View {
         int w = getWidth();
         int h = getHeight();
         if (w <= 0 || h <= 0) return;
-        layoutCells(w, h);
+        RectF[] rects = buildRects(w, h);
         rect.set(0, 0, w, h);
         clip.reset();
         clip.addRoundRect(rect, radius, radius, Path.Direction.CW);
         c.save();
         c.clipPath(clip);
         c.drawColor(fill.getColor());
-        for (int i = 0; i < photos.size(); i++) {
-            int x = cells[i * 4];
-            int y = cells[i * 4 + 1];
-            int cw = cells[i * 4 + 2];
-            int ch = cells[i * 4 + 3];
+        boolean single = photos.size() == 1;
+        for (int i = 0; i < rects.length; i++) {
+            if (rects[i] == null) continue;
             Bitmap b = i < bitmaps.size() ? bitmaps.get(i) : null;
-            if (b == null || b.isRecycled()) continue;
-            boolean single = photos.size() == 1;
-            float scale = single
-                    ? Math.min(cw / (float) b.getWidth(), ch / (float) b.getHeight())
-                    : Math.max(cw / (float) b.getWidth(), ch / (float) b.getHeight());
-            float dw = b.getWidth() * scale;
-            float dh = b.getHeight() * scale;
-            float dx = x + (cw - dw) / 2f;
-            float dy = y + (ch - dh) / 2f;
-            c.save();
-            c.clipRect(x, y, x + cw, y + ch);
-            c.drawBitmap(b, dx, dy, paint);
-            c.restore();
+            drawTile(c, rects[i], b, single);
         }
         c.restore();
-        // Тонкая рамка по краю, чтобы светлые фото не сливались с фоном пузыря.
         paint.setStyle(Paint.Style.STROKE);
         paint.setStrokeWidth(Ui.dp(getContext(), 0.5f));
         paint.setColor(0x22000000);
@@ -168,14 +397,10 @@ public class PhotoCollage extends View {
     @Override
     public boolean onTouchEvent(MotionEvent e) {
         if (e.getAction() == MotionEvent.ACTION_UP) {
-            int n = photos.size();
-            layoutCells(getWidth(), getHeight());
-            for (int i = 0; i < n; i++) {
-                int x = cells[i * 4];
-                int y = cells[i * 4 + 1];
-                int w = cells[i * 4 + 2];
-                int h = cells[i * 4 + 3];
-                if (e.getX() >= x && e.getX() < x + w && e.getY() >= y && e.getY() < y + h) {
+            RectF[] rects = buildRects(getWidth(), getHeight());
+            for (int i = 0; i < rects.length; i++) {
+                RectF r = rects[i];
+                if (r != null && r.contains(e.getX(), e.getY())) {
                     performClick();
                     if (onOpen != null) onOpen.onOpen(i);
                     return true;

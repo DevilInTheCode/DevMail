@@ -95,7 +95,7 @@ public class MsgAdapter extends BaseAdapter {
         if (!photos.isEmpty()) {
             int screen = ctx.getResources().getDisplayMetrics().widthPixels;
             int available = screen - dp(84); // отступы пузыря и внешние поля
-            int width = Math.min(available, photos.size() == 1 ? dp(360) : dp(300));
+            int width = Math.min(available, dp(360));
             if (width < dp(160)) width = dp(160);
             PhotoCollage pc = new PhotoCollage(ctx);
             LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(

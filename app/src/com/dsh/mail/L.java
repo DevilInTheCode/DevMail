@@ -565,6 +565,23 @@ public final class L {
         DICT.put("Просмотреть HTML", "View HTML");
         DICT.put("Текст скопирован", "Text copied");
         DICT.put("новых UID: ", "new UIDs: ");
+        DICT.put("Галерея", "Gallery");
+        DICT.put("Музыка", "Music");
+        DICT.put("Голосовое", "Voice");
+        DICT.put("Загружаю галерею…", "Loading gallery…");
+        DICT.put("Загружаю музыку…", "Loading music…");
+        DICT.put("На телефоне нет фотографий", "No photos on this phone");
+        DICT.put("На телефоне нет музыки", "No music on this phone");
+        DICT.put("Аудиофайл", "Audio file");
+        DICT.put("Разрешите доступ к медиа, чтобы выбрать вложения.",
+                "Allow media access to choose attachments.");
+        DICT.put("Выберите файлы с телефона", "Choose files from this phone");
+        DICT.put("Можно выбрать несколько документов сразу.", "You can pick several documents at once.");
+        DICT.put("Открыть проводник", "Open file manager");
+        DICT.put("Не удалось воспроизвести", "Could not play");
+        DICT.put("Нет доступа к медиа. Разрешите его в настройках приложения.",
+                "No media access. Allow it in the app settings.");
+        DICT.put("Можно прикрепить не больше 10 файлов", "You can attach at most 10 files");
     }
 
     public static void init(Context c) {

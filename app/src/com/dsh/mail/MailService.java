@@ -285,21 +285,9 @@ public final class MailService {
                     + L.t(", ошибок ") + r.failed + (r.sampleError.length() > 0 ? " (" + r.sampleError + ")" : ""));
             if (r.error != null) log(db, quiet, L.t("Ошибка"), r.error);
 
-            if (found.sent != null) {
-                Folder sf = openAny(store, new String[]{found.sent});
-                if (sf != null) {
-                    r.sent = sf.getFullName();
-                    try {
-                        if (!sf.getFullName().equalsIgnoreCase(r.inbox)) {
-                            syncFolder(ctx, db, a, sf, r, quiet, since, FOLDER_SENT);
-                        }
-                    } catch (Exception e) {
-                        Log.w(TAG, "sent folder: " + e);
-                    } finally {
-                        close(sf);
-                    }
-                }
-            }
+            // Отправленные не тянем с сервера: в мессенджере остаются только
+            // сообщения, отправленные из этого приложения (и локальные копии).
+            r.sent = found.sent;
         } finally {
             try {
                 store.close();

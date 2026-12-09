@@ -86,6 +86,7 @@ public class ChatActivity extends Activity {
     private TextView chatEmpty;
     private EditText input;
     private ImageView btnAttach;
+    private AttachSheet attachSheet;
     private static final int MAX_ATTACH = 10;
     private static final long MAX_ATTACH_BYTES = 25L * 1024L * 1024L;
     private final List<File> pendingAttach = new ArrayList<File>();
@@ -1334,7 +1335,13 @@ public class ChatActivity extends Activity {
     private void scrollDownAction() {
         long now = SystemClock.uptimeMillis();
         // Двойной тап: первый подводит к первому непрочитанному, второй — в конец.
-        if (unreadJumpAt > 0 && now - unreadJumpAt < 2500 && unreadJumpPos >= 0) {
+        // Проверяем и позицию: если список всё ещё у разделителя, повторное
+        // нажатие должно вести вниз даже спустя пару секунд.
+        int firstVisible = list.getFirstVisiblePosition();
+        boolean stillAtUnread = unreadJumpPos >= 0
+                && Math.abs(firstVisible - unreadJumpPos) <= 2;
+        if (unreadJumpPos >= 0 && (stillAtUnread
+                || (unreadJumpAt > 0 && now - unreadJumpAt < 2500))) {
             unreadJumpAt = 0;
             unreadJumpPos = -1;
             scrollToBottomAnimated();
@@ -1405,7 +1412,7 @@ public class ChatActivity extends Activity {
                 if (adapter == null || adapter.getCount() != last + 1) return;
                 int n = list.getChildCount();
                 if (n == 0 || list.getLastVisiblePosition() < last) {
-                    if (attempt < 4) list.postDelayed(() -> correctBottom(last, animate, attempt + 1), 60);
+                    if (attempt < 10) list.postDelayed(() -> correctBottom(last, animate, attempt + 1), 60);
                     return;
                 }
                 View v = list.getChildAt(n - 1);
@@ -1844,23 +1851,33 @@ public class ChatActivity extends Activity {
     }
 
     private void showAttachMenu() {
-        final String[] items = {L.t("🖼  Изображение из галереи"), L.t("📷  Снимок с камеры"),
-                L.t("📄  Файл"), L.t("🎤  Голосовое сообщение")};
-        new AlertDialog.Builder(this)
-                .setTitle(L.t("Прикрепить"))
-                .setItems(items, (d, w) -> {
-                    if (w == 0) {
-                        pickGallery();
-                    } else if (w == 1) {
-                        takePhoto();
-                    } else if (w == 2) {
-                        pickFile();
-                    } else {
-                        startVoiceMessage();
-                    }
-                })
-                .setNegativeButton(L.t("Отмена"), null)
-                .show();
+        if (attachSheet != null) attachSheet.dismiss();
+        attachSheet = new AttachSheet(this);
+        attachSheet.setListener(new AttachSheet.Listener() {
+            @Override
+            public void onAttach(java.util.List<AttachSheet.Item> items) {
+                for (AttachSheet.Item it : items) {
+                    if (pendingAttach.size() >= MAX_ATTACH) break;
+                    attachFromUri(it.uri, it.fallback);
+                }
+            }
+
+            @Override
+            public void onCamera() {
+                takePhoto();
+            }
+
+            @Override
+            public void onVoice() {
+                startVoiceMessage();
+            }
+
+            @Override
+            public void onFile() {
+                pickFile();
+            }
+        });
+        attachSheet.show();
     }
 
     /**
@@ -2175,6 +2192,10 @@ public class ChatActivity extends Activity {
     @Override
     public void onRequestPermissionsResult(int req, String[] perms, int[] res) {
         super.onRequestPermissionsResult(req, perms, res);
+        if (req == AttachSheet.REQ_MEDIA) {
+            if (attachSheet != null) attachSheet.reload();
+            return;
+        }
         if (req == REQ_STORAGE) {
             Runnable r = pendingStorageAction;
             pendingStorageAction = null;
@@ -2860,6 +2881,10 @@ public class ChatActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        if (attachSheet != null) {
+            attachSheet.dismiss();
+            attachSheet = null;
+        }
         super.onDestroy();
         VoiceView.stop();
         cancelRecording();
