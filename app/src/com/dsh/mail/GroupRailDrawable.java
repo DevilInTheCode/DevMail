@@ -42,8 +42,12 @@ public class GroupRailDrawable extends Drawable {
         float r = Math.min(width / 2f, b.height() / 2f);
         rect.set(left, b.top, left + width, b.bottom);
         path.reset();
+        // addRoundRect(RectF, float[], ...) требует ровно 8 значений:
+        // по два радиуса (x/y) на каждый из четырёх углов.
         float[] radii = {
                 topCap ? r : 0f, topCap ? r : 0f,
+                topCap ? r : 0f, topCap ? r : 0f,
+                bottomCap ? r : 0f, bottomCap ? r : 0f,
                 bottomCap ? r : 0f, bottomCap ? r : 0f
         };
         path.addRoundRect(rect, radii, Path.Direction.CW);
