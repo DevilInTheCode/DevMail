@@ -44,8 +44,13 @@ public class VideoNoteRecorder implements SurfaceHolder.Callback {
 
     private static final int MAX_MS = 15000;
 
+    public static final int QUALITY_LOW = 0;
+    public static final int QUALITY_MEDIUM = 1;
+    public static final int QUALITY_HIGH = 2;
+
     private final Activity activity;
     private final boolean frontCamera;
+    private final int quality;
     private final Listener listener;
     private final File output;
     private final Handler ui = new Handler(Looper.getMainLooper());
@@ -88,8 +93,14 @@ public class VideoNoteRecorder implements SurfaceHolder.Callback {
     };
 
     public VideoNoteRecorder(Activity a, boolean frontCamera, Listener l) {
+        this(a, frontCamera, QUALITY_HIGH, l);
+    }
+
+    public VideoNoteRecorder(Activity a, boolean frontCamera, int quality, Listener l) {
         activity = a;
         this.frontCamera = frontCamera;
+        this.quality = quality >= QUALITY_LOW && quality <= QUALITY_HIGH
+                ? quality : QUALITY_HIGH;
         listener = l;
         File dir = new File(a.getCacheDir(), "send");
         if (!dir.exists()) dir.mkdirs();
@@ -241,10 +252,26 @@ public class VideoNoteRecorder implements SurfaceHolder.Callback {
                 }
             }
             if (best != null) p.setPreviewSize(best.width, best.height);
+            // Непрерывный автофокус для видео: без него кружок остаётся мутным,
+            // особенно у задней камеры. Если режим не поддерживается — обычный AUTO.
+            String focusMode = chooseFocusMode(p);
+            if (focusMode != null) p.setFocusMode(focusMode);
+            try {
+                p.setRecordingHint(true);
+            } catch (Throwable ignored) {
+            }
             camera.setParameters(p);
             setDisplayOrientation(camera, cameraId);
             camera.setPreviewDisplay(holder);
             camera.startPreview();
+            if (focusMode != null
+                    && !Camera.Parameters.FOCUS_MODE_FIXED.equals(focusMode)
+                    && !Camera.Parameters.FOCUS_MODE_INFINITY.equals(focusMode)) {
+                try {
+                    camera.autoFocus(null);
+                } catch (Throwable ignored) {
+                }
+            }
 
             recorder = new MediaRecorder();
             camera.unlock();
@@ -253,10 +280,16 @@ public class VideoNoteRecorder implements SurfaceHolder.Callback {
             recorder.setVideoSource(MediaRecorder.VideoSource.CAMERA);
             CamcorderProfile profile = chooseProfile(cameraId);
             recorder.setProfile(profile);
-            // 480p/720p и нормальный битрейт: кружок остаётся компактным,
-            // но не превращается в кашу из-за прежних 450 кбит/с.
-            int bitrate = Math.max(profile.videoBitRate, 1800000);
-            recorder.setVideoEncodingBitRate(Math.min(bitrate, 2500000));
+            // Настройка качества: низкое — как в первых версиях, среднее — заметно
+            // легче текущего высокого, высокое — максимум деталей.
+            int maxBitrate;
+            if (quality == QUALITY_LOW) maxBitrate = 450000;
+            else if (quality == QUALITY_MEDIUM) maxBitrate = 1200000;
+            else maxBitrate = 2500000;
+            int bitrate = profile.videoBitRate > 0 ? profile.videoBitRate : maxBitrate;
+            if (quality == QUALITY_HIGH) bitrate = Math.max(bitrate, 1800000);
+            bitrate = Math.min(bitrate, maxBitrate);
+            recorder.setVideoEncodingBitRate(Math.max(1, bitrate));
             int fps = profile.videoFrameRate > 0
                     ? Math.min(30, Math.max(15, profile.videoFrameRate)) : 30;
             recorder.setVideoFrameRate(fps);
@@ -277,16 +310,40 @@ public class VideoNoteRecorder implements SurfaceHolder.Callback {
         }
     }
 
-    /** Лучший доступный профиль без 1080p-гиганта: 480p, затем 720p. */
     private CamcorderProfile chooseProfile(int id) {
-        int[] order = new int[]{CamcorderProfile.QUALITY_480P,
-                CamcorderProfile.QUALITY_720P, CamcorderProfile.QUALITY_HIGH};
+        int[] order;
+        if (quality == QUALITY_LOW) {
+            order = new int[]{CamcorderProfile.QUALITY_LOW};
+        } else if (quality == QUALITY_MEDIUM) {
+            order = new int[]{CamcorderProfile.QUALITY_480P,
+                    CamcorderProfile.QUALITY_CIF, CamcorderProfile.QUALITY_LOW};
+        } else {
+            order = new int[]{CamcorderProfile.QUALITY_480P,
+                    CamcorderProfile.QUALITY_720P, CamcorderProfile.QUALITY_HIGH,
+                    CamcorderProfile.QUALITY_LOW};
+        }
         for (int q : order) {
             if (CamcorderProfile.hasProfile(id, q)) {
                 return CamcorderProfile.get(id, q);
             }
         }
         return CamcorderProfile.get(id, CamcorderProfile.QUALITY_LOW);
+    }
+
+    /** Непрерывный видео-автофокус, иначе обычный AUTO. */
+    private String chooseFocusMode(Camera.Parameters p) {
+        List<String> modes = p.getSupportedFocusModes();
+        if (modes == null || modes.isEmpty()) return null;
+        if (modes.contains(Camera.Parameters.FOCUS_MODE_CONTINUOUS_VIDEO)) {
+            return Camera.Parameters.FOCUS_MODE_CONTINUOUS_VIDEO;
+        }
+        if (modes.contains(Camera.Parameters.FOCUS_MODE_CONTINUOUS_PICTURE)) {
+            return Camera.Parameters.FOCUS_MODE_CONTINUOUS_PICTURE;
+        }
+        if (modes.contains(Camera.Parameters.FOCUS_MODE_AUTO)) {
+            return Camera.Parameters.FOCUS_MODE_AUTO;
+        }
+        return null;
     }
 
     private void setDisplayOrientation(Camera cam, int id) {

@@ -2007,7 +2007,9 @@ public class ChatActivity extends Activity {
         showRecordingIcon(true);
         boolean front = getSharedPreferences("ui", MODE_PRIVATE)
                 .getInt("circle_camera", 0) == 0;
-        VideoNoteRecorder vr = new VideoNoteRecorder(this, front,
+        int quality = getSharedPreferences("ui", MODE_PRIVATE)
+                .getInt("circle_quality", VideoNoteRecorder.QUALITY_HIGH);
+        VideoNoteRecorder vr = new VideoNoteRecorder(this, front, quality,
                 new VideoNoteRecorder.Listener() {
             @Override
             public void onStarted() {

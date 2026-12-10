@@ -233,6 +233,12 @@
                     android:textSize="14sp"
                     android:textColor="?attr/c_text" />
 
+                <TextView
+                    android:id="@+id/btnCircleQuality"
+                    style="@style/Card"
+                    android:textSize="14sp"
+                    android:textColor="?attr/c_text" />
+
                 <TextView style="@style/Section" android:text="ТЕМА" />
 
                 <TextView

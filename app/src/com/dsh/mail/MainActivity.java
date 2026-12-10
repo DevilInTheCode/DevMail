@@ -233,6 +233,7 @@ public class MainActivity extends Activity {
                 startActivity(new Intent(this, AccountsActivity.class)));
         findViewById(R.id.btnClearCache).setOnClickListener(v -> confirmClearCache());
         findViewById(R.id.btnCircleCamera).setOnClickListener(v -> showCircleCameraDialog());
+        findViewById(R.id.btnCircleQuality).setOnClickListener(v -> showCircleQualityDialog());
 
         findViewById(R.id.btnNew).setOnClickListener(v -> {
             if (db.accounts().isEmpty()) {
@@ -300,6 +301,7 @@ public class MainActivity extends Activity {
         applyAutoDl();
         applyDeleteSent();
         applyCircleCamera();
+        applyCircleQuality();
         applyJournal();
         reportMigration();
         setupVersion();
@@ -421,6 +423,43 @@ public class MainActivity extends Activity {
         t.setText(L.t("Камера видеокружков") + ": "
                 + L.t(front ? "Передняя" : "Задняя"));
         t.setOnClickListener(v -> showCircleCameraDialog());
+    }
+
+    /** Качество записи видеокружков: низкое, среднее или высокое. */
+    private void applyCircleQuality() {
+        TextView t = (TextView) findViewById(R.id.btnCircleQuality);
+        if (t == null) return;
+        int q = circleQuality();
+        t.setText(L.t("Качество видеокружков") + ": " + L.t(circleQualityLabel(q)));
+        t.setOnClickListener(v -> showCircleQualityDialog());
+    }
+
+    private int circleQuality() {
+        int q = getSharedPreferences("ui", MODE_PRIVATE)
+                .getInt("circle_quality", VideoNoteRecorder.QUALITY_HIGH);
+        return q >= VideoNoteRecorder.QUALITY_LOW && q <= VideoNoteRecorder.QUALITY_HIGH
+                ? q : VideoNoteRecorder.QUALITY_HIGH;
+    }
+
+    private String circleQualityLabel(int q) {
+        if (q == VideoNoteRecorder.QUALITY_LOW) return "Низкое";
+        if (q == VideoNoteRecorder.QUALITY_MEDIUM) return "Среднее";
+        return "Высокое";
+    }
+
+    private void showCircleQualityDialog() {
+        final String[] items = new String[]{
+                L.t("Низкое"), L.t("Среднее"), L.t("Высокое")};
+        new AlertDialog.Builder(this)
+                .setTitle(L.t("Качество видеокружков"))
+                .setSingleChoiceItems(items, circleQuality(), (d, w) -> {
+                    getSharedPreferences("ui", MODE_PRIVATE).edit()
+                            .putInt("circle_quality", w).apply();
+                    applyCircleQuality();
+                    d.dismiss();
+                })
+                .setNegativeButton(L.t("Отмена"), null)
+                .show();
     }
 
     private void showCircleCameraDialog() {

@@ -599,6 +599,10 @@ public final class L {
         DICT.put("ВИДЕОКРУЖКИ", "VIDEO NOTES");
         DICT.put("Видеокружок", "Video note");
         DICT.put("Камера видеокружков", "Video note camera");
+        DICT.put("Качество видеокружков", "Video note quality");
+        DICT.put("Низкое", "Low");
+        DICT.put("Среднее", "Medium");
+        DICT.put("Высокое", "High");
         DICT.put("Передняя", "Front");
         DICT.put("Задняя", "Back");
         DICT.put("Видеокружок играет в чате — нажмите Play", "Video note plays in chat — tap Play");

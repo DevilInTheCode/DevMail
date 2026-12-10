@@ -244,15 +244,6 @@ public class AttachSheet {
         });
         voice.setTextSize(13);
         quick.addView(voice, new LinearLayout.LayoutParams(0, dp(48), 1f));
-        View spacer2 = new View(a);
-        quick.addView(spacer2, new LinearLayout.LayoutParams(dp(6), 1));
-        TextView video = chip("🎬  " + L.t("Видео"), v -> {
-            dismiss();
-            if (listener != null) listener.onVideo();
-        });
-        video.setTextSize(13);
-        quick.addView(video, new LinearLayout.LayoutParams(0, dp(48), 1f));
-
         content = new FrameLayout(a);
         column.addView(content, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
@@ -403,6 +394,12 @@ public class AttachSheet {
             if (listener != null) listener.onFile();
             return;
         }
+        if (tab == TAB_VIDEO) {
+            // «Видео» внизу — системный выбор видеофайлов, а не встроенный список.
+            dismiss();
+            if (listener != null) listener.onVideo();
+            return;
+        }
         if (current == tab) return;
         if (current == TAB_MUSIC) stopPreview();
         current = tab;
@@ -521,6 +518,9 @@ public class AttachSheet {
         grid.setPadding(dp(2), dp(48), dp(2), dp(2));
         content.addView(grid, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        // GridView добавляется вторым и иначе перехватывает нажатия на строку
+        // с названием папки — поднимаем выпадающий список выше сетки.
+        folder.bringToFront();
         if (grid.getAdapter() != null) ((BaseAdapter) grid.getAdapter()).notifyDataSetChanged();
     }
 
