@@ -204,6 +204,17 @@ public class VideoPreview extends FrameLayout {
             player.setOnPreparedListener(mp -> {
                 prepared = true;
                 finished = false;
+                // Страховка для прошивок, где onVideoSizeChanged приходит
+                // позже onPrepared: иначе превью остаётся растянутым.
+                if (videoW <= 0 || videoH <= 0) {
+                    int vw = mp.getVideoWidth();
+                    int vh = mp.getVideoHeight();
+                    if (vw > 0 && vh > 0) {
+                        videoW = vw;
+                        videoH = vh;
+                    }
+                }
+                sizeTexture();
                 texture.setAlpha(1f);
                 texture.setVisibility(View.VISIBLE);
                 image.setVisibility(View.GONE);

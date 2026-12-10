@@ -139,6 +139,11 @@ public class VideoActivity extends Activity {
         });
         root.addView(texture);
         // После поворота/смены размера окна пересчитываем вписывание в экран.
+        // Слушатель на root важен: TextureView после подгонки становится
+        // меньше экрана и сам по себе уже не меняет размеров при повороте.
+        root.addOnLayoutChangeListener((v, left, top, right, bottom,
+                                        oldLeft, oldTop, oldRight, oldBottom) ->
+                applyTransform());
         texture.addOnLayoutChangeListener((v, left, top, right, bottom,
                                            oldLeft, oldTop, oldRight, oldBottom) ->
                 applyTransform());
@@ -500,18 +505,26 @@ public class VideoActivity extends Activity {
 
     private void applyTransform() {
         if (texture == null || videoW <= 0 || videoH <= 0) return;
-        int vw = texture.getWidth();
-        int vh = texture.getHeight();
+        View parent = (View) texture.getParent();
+        if (parent == null) return;
+        // Считаем именно свободную площадь контейнера без системных отступов.
+        int vw = parent.getWidth() - parent.getPaddingLeft() - parent.getPaddingRight();
+        int vh = parent.getHeight() - parent.getPaddingTop() - parent.getPaddingBottom();
         if (vw <= 0 || vh <= 0) return;
-        // Как у фото: вписываем ролик целиком, без обрезки по краям.
-        // Размеры берём у текущего TextureView, поэтому поворот экрана
-        // автоматически учитывается: landscape и portrait вписываются отдельно.
+        // Вписываем ролик целиком с сохранением пропорций: меньший из
+        // масштабов по ширине и высоте. Никакого исходного разрешения 1:1 —
+        // TextureView получает точный прямоугольник и центрируется в нём.
         float scale = Math.min(vw / (float) videoW, vh / (float) videoH);
         if (!(scale > 0f) || Float.isInfinite(scale) || Float.isNaN(scale)) return;
-        Matrix m = new Matrix();
-        m.setScale(scale, scale);
-        m.postTranslate((vw - videoW * scale) / 2f, (vh - videoH * scale) / 2f);
-        texture.setTransform(m);
+        int tw = Math.max(1, Math.round(videoW * scale));
+        int th = Math.max(1, Math.round(videoH * scale));
+        FrameLayout.LayoutParams lp =
+                (FrameLayout.LayoutParams) texture.getLayoutParams();
+        if (lp != null && lp.width == tw && lp.height == th
+                && lp.gravity == Gravity.CENTER) return;
+        texture.setLayoutParams(new FrameLayout.LayoutParams(tw, th, Gravity.CENTER));
+        // Сбрасываем старую матрицу: размер уже точный, растягивать нечего.
+        texture.setTransform(new Matrix());
     }
 
     private void shareCurrent() {
