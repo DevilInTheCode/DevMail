@@ -588,7 +588,12 @@ public final class L {
                 "No media access. Allow it in the app settings.");
         DICT.put("Можно прикрепить не больше 10 файлов", "You can attach at most 10 files");
         DICT.put("Видео", "Video");
+        DICT.put("ВИДЕОКРУЖКИ", "VIDEO NOTES");
         DICT.put("Видеокружок", "Video note");
+        DICT.put("Камера видеокружков", "Video note camera");
+        DICT.put("Передняя", "Front");
+        DICT.put("Задняя", "Back");
+        DICT.put("Видеокружок играет в чате — нажмите Play", "Video note plays in chat — tap Play");
         DICT.put("Обычное сообщение", "Text message");
         DICT.put("Видеокружок прикреплён", "Video note attached");
         DICT.put("Не удалось открыть GIF", "Could not open GIF");

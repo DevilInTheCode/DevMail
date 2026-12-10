@@ -232,6 +232,7 @@ public class MainActivity extends Activity {
         findViewById(R.id.btnAccounts).setOnClickListener(v ->
                 startActivity(new Intent(this, AccountsActivity.class)));
         findViewById(R.id.btnClearCache).setOnClickListener(v -> confirmClearCache());
+        findViewById(R.id.btnCircleCamera).setOnClickListener(v -> showCircleCameraDialog());
 
         findViewById(R.id.btnNew).setOnClickListener(v -> {
             if (db.accounts().isEmpty()) {
@@ -298,6 +299,7 @@ public class MainActivity extends Activity {
         applyLangChips();
         applyAutoDl();
         applyDeleteSent();
+        applyCircleCamera();
         applyJournal();
         reportMigration();
         setupVersion();
@@ -408,6 +410,33 @@ public class MainActivity extends Activity {
         t.setText(L.t("Автозагрузка сообщений") + ": "
                 + AttachStore.labels()[AttachStore.level(this)]);
         t.setOnClickListener(v -> showAutoDlDialog());
+    }
+
+    /** Камера для видеокружков: передняя или задняя. */
+    private void applyCircleCamera() {
+        TextView t = (TextView) findViewById(R.id.btnCircleCamera);
+        if (t == null) return;
+        boolean front = getSharedPreferences("ui", MODE_PRIVATE)
+                .getInt("circle_camera", 0) == 0;
+        t.setText(L.t("Камера видеокружков") + ": "
+                + L.t(front ? "Передняя" : "Задняя"));
+        t.setOnClickListener(v -> showCircleCameraDialog());
+    }
+
+    private void showCircleCameraDialog() {
+        final String[] items = new String[]{L.t("Передняя"), L.t("Задняя")};
+        int current = getSharedPreferences("ui", MODE_PRIVATE)
+                .getInt("circle_camera", 0) == 0 ? 0 : 1;
+        new AlertDialog.Builder(this)
+                .setTitle(L.t("Камера видеокружков"))
+                .setSingleChoiceItems(items, current, (d, w) -> {
+                    getSharedPreferences("ui", MODE_PRIVATE).edit()
+                            .putInt("circle_camera", w == 0 ? 0 : 1).apply();
+                    applyCircleCamera();
+                    d.dismiss();
+                })
+                .setNegativeButton(L.t("Отмена"), null)
+                .show();
     }
 
     /** Удалять копию отправленного письма из папки «Отправленные» на сервере. */

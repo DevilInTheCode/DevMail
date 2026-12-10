@@ -45,6 +45,7 @@ public class VideoNoteRecorder implements SurfaceHolder.Callback {
     private static final int MAX_MS = 15000;
 
     private final Activity activity;
+    private final boolean frontCamera;
     private final Listener listener;
     private final File output;
     private final Handler ui = new Handler(Looper.getMainLooper());
@@ -86,8 +87,9 @@ public class VideoNoteRecorder implements SurfaceHolder.Callback {
         }
     };
 
-    public VideoNoteRecorder(Activity a, Listener l) {
+    public VideoNoteRecorder(Activity a, boolean frontCamera, Listener l) {
         activity = a;
+        this.frontCamera = frontCamera;
         listener = l;
         File dir = new File(a.getCacheDir(), "send");
         if (!dir.exists()) dir.mkdirs();
@@ -203,14 +205,24 @@ public class VideoNoteRecorder implements SurfaceHolder.Callback {
         try {
             Camera.CameraInfo info = new Camera.CameraInfo();
             int wanted = -1;
+            int fallback = -1;
+            int any = -1;
+            int wantFacing = frontCamera
+                    ? Camera.CameraInfo.CAMERA_FACING_FRONT
+                    : Camera.CameraInfo.CAMERA_FACING_BACK;
+            int otherFacing = frontCamera
+                    ? Camera.CameraInfo.CAMERA_FACING_BACK
+                    : Camera.CameraInfo.CAMERA_FACING_FRONT;
             for (int i = 0; i < Camera.getNumberOfCameras(); i++) {
                 Camera.getCameraInfo(i, info);
-                if (info.facing == Camera.CameraInfo.CAMERA_FACING_FRONT) {
+                if (any < 0) any = i;
+                if (info.facing == wantFacing) {
                     wanted = i;
                     break;
                 }
-                if (wanted < 0) wanted = i;
+                if (fallback < 0 && info.facing == otherFacing) fallback = i;
             }
+            if (wanted < 0) wanted = fallback >= 0 ? fallback : any;
             if (wanted < 0) throw new Exception(L.t("Камера не найдена"));
             cameraId = wanted;
             Camera.getCameraInfo(cameraId, info);

@@ -76,7 +76,6 @@ public class ChatActivity extends Activity {
     private static final int REQ_STORAGE = 34;
     private static final int REQ_VIDEO_PERM = 35;
 
-    private static final int MODE_TEXT = 0;
     private static final int MODE_VOICE = 1;
     private static final int MODE_VIDEO = 2;
 
@@ -107,8 +106,7 @@ public class ChatActivity extends Activity {
     private TextView sendEmoji;
     private ImageView btnSendIcon;
     private TextView btnSendMode;
-    private int sendMode = MODE_TEXT;
-    private int pendingHoldMode = MODE_TEXT;
+    private int sendMode = MODE_VOICE;
     private boolean holdRecording;
     private boolean sendDown;
     private boolean sendLong;
@@ -118,7 +116,6 @@ public class ChatActivity extends Activity {
         @Override
         public void run() {
             if (!sendDown) return;
-            if (sendMode == MODE_TEXT) return; // простое сообщение: держим — не мешаем отпусканию
             sendLong = true;
             if (sendMode == MODE_VIDEO) {
                 if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
@@ -126,7 +123,6 @@ public class ChatActivity extends Activity {
                         || checkSelfPermission(Manifest.permission.CAMERA)
                         != PackageManager.PERMISSION_GRANTED) {
                     pendingHoldPermission = true;
-                    pendingHoldMode = MODE_VIDEO;
                     requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO,
                             Manifest.permission.CAMERA}, REQ_VIDEO_PERM);
                     return;
@@ -137,7 +133,6 @@ public class ChatActivity extends Activity {
             if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
                     != PackageManager.PERMISSION_GRANTED) {
                 pendingHoldPermission = true;
-                pendingHoldMode = MODE_VOICE;
                 requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_MIC);
                 return;
             }
@@ -343,8 +338,8 @@ public class ChatActivity extends Activity {
         btnSendIcon = (ImageView) findViewById(R.id.btnSend);
         sendEmoji = (TextView) findViewById(R.id.sendEmoji);
         btnSendMode = (TextView) findViewById(R.id.btnSendMode);
-        sendMode = getSharedPreferences("ui", MODE_PRIVATE).getInt("send_mode", MODE_TEXT);
-        if (sendMode < MODE_TEXT || sendMode > MODE_VIDEO) sendMode = MODE_TEXT;
+        sendMode = getSharedPreferences("ui", MODE_PRIVATE).getInt("send_mode", MODE_VOICE);
+        if (sendMode != MODE_VOICE && sendMode != MODE_VIDEO) sendMode = MODE_VOICE;
         if (btnSendMode != null) btnSendMode.setOnClickListener(v -> cycleSendMode());
         updateSendModeIcon();
         // Слушатель — на контейнере: в режимах голоса/видео иконка скрыта,
@@ -1660,7 +1655,13 @@ public class ChatActivity extends Activity {
                 AttachStore.fetch(ChatActivity.this, db, msg, att);
                 ui.post(() -> {
                     load();
-                    openDownloaded(msg, att);
+                    if (att.isVideoCircle()) {
+                        Toast.makeText(ChatActivity.this,
+                                L.t("Видеокружок играет в чате — нажмите Play"),
+                                Toast.LENGTH_SHORT).show();
+                    } else {
+                        openDownloaded(msg, att);
+                    }
                 });
             } catch (final Exception e) {
                 ui.post(() -> Toast.makeText(ChatActivity.this,
@@ -1678,9 +1679,15 @@ public class ChatActivity extends Activity {
             return;
         }
         if (att.isVideo()) {
+            if (att.isVideoCircle()) {
+                // Кружок играет сразу в пузыре, без отдельного полноэкранного плеера.
+                load();
+                Toast.makeText(this, L.t("Видеокружок играет в чате — нажмите Play"),
+                        Toast.LENGTH_SHORT).show();
+                return;
+            }
             Intent vi = new Intent(this, VideoActivity.class);
             vi.putExtra(VideoActivity.EXTRA_PATH, att.path);
-            vi.putExtra(VideoActivity.EXTRA_CIRCLE, att.isVideoCircle());
             startActivity(vi);
             return;
         }
@@ -1938,8 +1945,8 @@ public class ChatActivity extends Activity {
     }
 
     /**
-     * Кнопка отправки: короткий тап — отправить текст (или переключить режим,
-     * если поле пустое), удержание 1 секунду — запись голосового/видеокружка.
+     * Кнопка отправки: короткий тап — отправить текст/вложения,
+     * удержание 1 секунду — запись выбранного голосового или видеокружка.
      */
     private boolean onSendTouch(MotionEvent e) {
         int action = e.getActionMasked();
@@ -1956,12 +1963,7 @@ public class ChatActivity extends Activity {
             if (holdRecording) {
                 finishHoldRecording();
             } else if (action == MotionEvent.ACTION_UP && !sendLong) {
-                String text = input.getText().toString().trim();
-                if (text.length() == 0 && pendingAttach.isEmpty()) {
-                    cycleSendMode();
-                } else {
-                    send();
-                }
+                send();
             }
             sendLong = false;
             return true;
@@ -1969,36 +1971,23 @@ public class ChatActivity extends Activity {
         return true;
     }
 
-    /** Переключение режима кнопки отправки: текст → голосовое → видеокружок. */
+    /** Вторая кнопка: только голосовое ↔ видеокружок. Отправка — всегда сообщением. */
     private void cycleSendMode() {
         if (holdRecording || videoRecorder != null) return;
-        sendMode = (sendMode + 1) % 3;
+        sendMode = sendMode == MODE_VIDEO ? MODE_VOICE : MODE_VIDEO;
         getSharedPreferences("ui", MODE_PRIVATE).edit().putInt("send_mode", sendMode).apply();
         updateSendModeIcon();
-        String label = sendMode == MODE_TEXT ? L.t("Обычное сообщение")
-                : sendMode == MODE_VOICE ? L.t("Голосовое") : L.t("Видеокружок");
-        Toast.makeText(this, label, Toast.LENGTH_SHORT).show();
+        Toast.makeText(this, L.t(sendMode == MODE_VOICE ? "Голосовое" : "Видеокружок"),
+                Toast.LENGTH_SHORT).show();
     }
 
     private void updateSendModeIcon() {
         if (btnSendMode != null) {
-            btnSendMode.setText(sendMode == MODE_TEXT ? "Aa"
-                    : sendMode == MODE_VOICE ? "🎤" : "🎥");
+            btnSendMode.setText(sendMode == MODE_VOICE ? "🎤" : "🎥");
         }
         if (sendEmoji == null || btnSendIcon == null) return;
-        if (sendMode == MODE_TEXT) {
-            sendEmoji.setVisibility(View.GONE);
-            btnSendIcon.setVisibility(View.VISIBLE);
-        } else {
-            btnSendIcon.setVisibility(View.INVISIBLE);
-            sendEmoji.setText(sendMode == MODE_VOICE ? "🎤" : "🎥");
-            sendEmoji.setVisibility(View.VISIBLE);
-        }
-    }
-
-    private void beginHoldRecording() {
-        if (sendMode == MODE_VIDEO) beginVideoNote();
-        else beginVoiceHold();
+        sendEmoji.setVisibility(View.GONE);
+        btnSendIcon.setVisibility(View.VISIBLE);
     }
 
     private void beginVoiceHold() {
@@ -2019,7 +2008,10 @@ public class ChatActivity extends Activity {
         vibrate();
         holdRecording = true;
         showRecordingIcon(true);
-        VideoNoteRecorder vr = new VideoNoteRecorder(this, new VideoNoteRecorder.Listener() {
+        boolean front = getSharedPreferences("ui", MODE_PRIVATE)
+                .getInt("circle_camera", 0) == 0;
+        VideoNoteRecorder vr = new VideoNoteRecorder(this, front,
+                new VideoNoteRecorder.Listener() {
             @Override
             public void onStarted() {
             }

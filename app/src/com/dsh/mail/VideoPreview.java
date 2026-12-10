@@ -3,25 +3,31 @@ package com.dsh.mail;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Outline;
+import android.graphics.SurfaceTexture;
 import android.graphics.drawable.GradientDrawable;
 import android.media.MediaMetadataRetriever;
+import android.media.MediaPlayer;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.LruCache;
 import android.view.Gravity;
+import android.view.Surface;
+import android.view.TextureView;
 import android.view.View;
 import android.view.ViewOutlineProvider;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.TextView;
+import android.widget.Toast;
 
+import java.io.File;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
  * Превью видео в пузыре: кадр из файла, кнопка Play, длительность.
- * Для кружка превью обрезается овалом, для обычного видео — скруглённый прямоугольник.
+ * Видеокружок проигрывается прямо здесь, без перехода на отдельный экран.
  */
 public class VideoPreview extends FrameLayout {
 
@@ -40,11 +46,25 @@ public class VideoPreview extends FrameLayout {
     private static final Handler ui = new Handler(Looper.getMainLooper());
 
     private final ImageView image;
+    private final TextView play;
+    private final TextView dur;
+    private final String path;
     private final String key;
+    private final boolean circle;
+
+    private TextureView texture;
+    private MediaPlayer player;
+    private Surface surface;
+    private boolean prepared;
+    private boolean requested;
+    private int videoW;
+    private int videoH;
 
     public VideoPreview(Context c, final AttachmentInfo a, boolean circle,
                         int width, int height, final OnOpen open) {
         super(c);
+        this.circle = circle;
+        path = a.path;
         key = (a.path == null ? a.name : a.path) + "@" + width;
         setClipToOutline(true);
         final boolean oval = circle;
@@ -76,11 +96,39 @@ public class VideoPreview extends FrameLayout {
         addView(image, new FrameLayout.LayoutParams(
                 LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
 
+        if (circle) {
+            texture = new TextureView(c);
+            texture.setVisibility(View.GONE);
+            texture.setSurfaceTextureListener(new TextureView.SurfaceTextureListener() {
+                @Override
+                public void onSurfaceTextureAvailable(SurfaceTexture st, int w, int h) {
+                    if (requested) startPlayer();
+                }
+
+                @Override
+                public void onSurfaceTextureSizeChanged(SurfaceTexture st, int w, int h) {
+                    sizeTexture();
+                }
+
+                @Override
+                public boolean onSurfaceTextureDestroyed(SurfaceTexture st) {
+                    releasePlayer();
+                    return true;
+                }
+
+                @Override
+                public void onSurfaceTextureUpdated(SurfaceTexture st) {
+                }
+            });
+            addView(texture, new FrameLayout.LayoutParams(
+                    LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+        }
+
         Bitmap cached = cache.get(key);
         if (cached != null) image.setImageBitmap(cached);
         else loadThumb(a.path);
 
-        TextView play = new TextView(c);
+        play = new TextView(c);
         play.setText("▶");
         play.setTextSize(24);
         play.setTextColor(0xFFFFFFFF);
@@ -94,7 +142,7 @@ public class VideoPreview extends FrameLayout {
         plp.gravity = Gravity.CENTER;
         addView(play, plp);
 
-        TextView dur = new TextView(c);
+        dur = new TextView(c);
         dur.setTextSize(10);
         dur.setTextColor(0xFFFFFFFF);
         dur.setPadding(dp(c, 6), dp(c, 2), dp(c, 6), dp(c, 2));
@@ -111,8 +159,142 @@ public class VideoPreview extends FrameLayout {
         loadDuration(a.path, dur);
 
         setOnClickListener(v -> {
-            if (open != null) open.onOpen(a);
+            if (circle) {
+                toggleInline();
+            } else if (open != null) {
+                open.onOpen(a);
+            }
         });
+    }
+
+    private void toggleInline() {
+        if (player != null) {
+            if (!prepared) return;
+            if (player.isPlaying()) {
+                player.pause();
+                play.setVisibility(View.VISIBLE);
+            } else {
+                player.start();
+                play.setVisibility(View.GONE);
+            }
+            return;
+        }
+        requested = true;
+        if (texture != null) {
+            texture.setAlpha(0f);
+            texture.setVisibility(View.VISIBLE);
+        }
+        startPlayer();
+    }
+
+    private void startPlayer() {
+        if (!circle || player != null || path == null) return;
+        if (texture == null || texture.getSurfaceTexture() == null) return;
+        if (!new File(path).isFile()) {
+            Toast.makeText(getContext(), L.t("Видео не найдено"), Toast.LENGTH_SHORT).show();
+            requested = false;
+            return;
+        }
+        try {
+            player = new MediaPlayer();
+            player.setDataSource(path);
+            surface = new Surface(texture.getSurfaceTexture());
+            player.setSurface(surface);
+            player.setLooping(true);
+            player.setOnVideoSizeChangedListener((mp, w, h) -> {
+                videoW = w;
+                videoH = h;
+                sizeTexture();
+            });
+            player.setOnPreparedListener(mp -> {
+                prepared = true;
+                texture.setAlpha(1f);
+                texture.setVisibility(View.VISIBLE);
+                image.setVisibility(View.GONE);
+                play.setVisibility(View.GONE);
+                dur.setVisibility(View.GONE);
+                mp.start();
+            });
+            player.setOnErrorListener((mp, what, extra) -> {
+                releasePlayer();
+                play.setVisibility(View.VISIBLE);
+                Toast.makeText(getContext(), L.t("Не удалось воспроизвести видео"),
+                        Toast.LENGTH_SHORT).show();
+                return true;
+            });
+            player.prepareAsync();
+        } catch (Throwable e) {
+            releasePlayer();
+            play.setVisibility(View.VISIBLE);
+            Toast.makeText(getContext(), L.t("Не удалось воспроизвести видео"),
+                    Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    /** Центрированное заполнение круга без растягивания кадра по пропорциям. */
+    private void sizeTexture() {
+        if (!circle || texture == null || videoW <= 0 || videoH <= 0) return;
+        int cw = getWidth();
+        int ch = getHeight();
+        if (cw <= 0 || ch <= 0) return;
+        float scale = Math.max(cw / (float) videoW, ch / (float) videoH);
+        int tw = Math.max(1, Math.round(videoW * scale));
+        int th = Math.max(1, Math.round(videoH * scale));
+        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) texture.getLayoutParams();
+        if (lp != null && lp.width == tw && lp.height == th) return;
+        texture.setLayoutParams(new FrameLayout.LayoutParams(tw, th, Gravity.CENTER));
+    }
+
+    private void releasePlayer() {
+        MediaPlayer p = player;
+        player = null;
+        prepared = false;
+        if (p != null) {
+            try {
+                p.reset();
+            } catch (Throwable ignored) {
+            }
+            try {
+                p.release();
+            } catch (Throwable ignored) {
+            }
+        }
+        if (surface != null) {
+            try {
+                surface.release();
+            } catch (Throwable ignored) {
+            }
+            surface = null;
+        }
+        if (texture != null) {
+            texture.setAlpha(0f);
+            texture.setVisibility(View.GONE);
+        }
+        image.setVisibility(View.VISIBLE);
+        play.setVisibility(View.VISIBLE);
+        dur.setVisibility(View.VISIBLE);
+    }
+
+    @Override
+    protected void onSizeChanged(int w, int h, int oldw, int oldh) {
+        super.onSizeChanged(w, h, oldw, oldh);
+        sizeTexture();
+    }
+
+    @Override
+    protected void onWindowVisibilityChanged(int visibility) {
+        super.onWindowVisibilityChanged(visibility);
+        if (visibility != View.VISIBLE && player != null && prepared && player.isPlaying()) {
+            player.pause();
+            play.setVisibility(View.VISIBLE);
+        }
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        requested = false;
+        releasePlayer();
+        super.onDetachedFromWindow();
     }
 
     private void loadThumb(final String path) {
