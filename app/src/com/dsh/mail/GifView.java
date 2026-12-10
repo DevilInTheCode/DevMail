@@ -18,6 +18,7 @@ public class GifView extends View {
     private Movie movie;
     private boolean playing;
     private long startedAt;
+    private int pausedTime;
     private final Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);
     private final Path clip = new Path();
 
@@ -34,6 +35,7 @@ public class GifView extends View {
             movie = null;
         }
         playing = false;
+        pausedTime = 0;
         invalidate();
         return movie != null;
     }
@@ -56,18 +58,25 @@ public class GifView extends View {
 
     public void play() {
         if (movie == null) return;
-        startedAt = SystemClock.uptimeMillis();
+        int dur = Math.max(1, movie.duration());
+        if (pausedTime >= dur - 1) pausedTime = 0;
+        startedAt = SystemClock.uptimeMillis() - pausedTime;
         playing = true;
         invalidate();
     }
 
     public void pause() {
+        if (playing && movie != null) {
+            int dur = Math.max(1, movie.duration());
+            pausedTime = (int) ((SystemClock.uptimeMillis() - startedAt) % dur);
+        }
         playing = false;
         invalidate();
     }
 
     public void stop() {
         playing = false;
+        pausedTime = 0;
     }
 
     @Override
@@ -79,7 +88,9 @@ public class GifView extends View {
         int mw = Math.max(1, movie.width());
         int mh = Math.max(1, movie.height());
         int dur = Math.max(1, movie.duration());
-        int time = playing ? (int) ((SystemClock.uptimeMillis() - startedAt) % dur) : 0;
+        int time = playing
+                ? (int) ((SystemClock.uptimeMillis() - startedAt) % dur)
+                : pausedTime % dur;
         movie.setTime(time);
 
         float scale = Math.min(w / (float) mw, h / (float) mh);

@@ -50,8 +50,8 @@ public class GifActivity extends Activity {
         int maxW = getResources().getDisplayMetrics().widthPixels - dp(20);
         int maxH = (int) (getResources().getDisplayMetrics().heightPixels * 0.82f);
         float scale = Math.min(maxW / (float) sw, maxH / (float) sh);
-        int width = Math.max(dp(120), (int) (sw * scale));
-        int height = Math.max(dp(120), (int) (sh * scale));
+        int width = Math.max(1, (int) (sw * scale));
+        int height = Math.max(1, (int) (sh * scale));
         FrameLayout.LayoutParams glp = new FrameLayout.LayoutParams(width, height, Gravity.CENTER);
         root.addView(gif, glp);
 

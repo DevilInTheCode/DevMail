@@ -237,6 +237,8 @@ public class VideoActivity extends Activity {
             playBtn.setVisibility(View.VISIBLE);
             ui.removeCallbacks(tick);
         } else {
+            int dur = player.getDuration();
+            if (dur > 0 && player.getCurrentPosition() >= dur - 100) player.seekTo(0);
             player.start();
             playBtn.setVisibility(View.GONE);
             ui.post(tick);
