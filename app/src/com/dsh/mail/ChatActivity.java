@@ -340,15 +340,14 @@ public class ChatActivity extends Activity {
         btnSendMode = (TextView) findViewById(R.id.btnSendMode);
         sendMode = getSharedPreferences("ui", MODE_PRIVATE).getInt("send_mode", MODE_VOICE);
         if (sendMode != MODE_VOICE && sendMode != MODE_VIDEO) sendMode = MODE_VOICE;
-        if (btnSendMode != null) btnSendMode.setOnClickListener(v -> cycleSendMode());
-        updateSendModeIcon();
-        // Слушатель — на контейнере: в режимах голоса/видео иконка скрыта,
-        // а эмодзи-подпись не должна перехватывать удержание.
-        if (btnSendIcon.getParent() instanceof View) {
-            ((View) btnSendIcon.getParent()).setOnTouchListener((v, e) -> onSendTouch(e));
-        } else {
-            btnSendIcon.setOnTouchListener((v, e) -> onSendTouch(e));
+        if (btnSendMode != null) {
+            btnSendMode.setOnClickListener(v -> cycleSendMode());
+            btnSendMode.setOnTouchListener((v, e) -> onModeTouch(e));
         }
+        updateSendModeIcon();
+        // Отправка — обычный тап по кнопке; запись живёт на кнопке режима.
+        View sendBox = findViewById(R.id.sendBox);
+        if (sendBox != null) sendBox.setOnClickListener(v -> send());
 
         replyBar = findViewById(R.id.replyBar);
         replyAuthor = (TextView) findViewById(R.id.replyAuthor);
@@ -1655,9 +1654,17 @@ public class ChatActivity extends Activity {
                 AttachStore.fetch(ChatActivity.this, db, msg, att);
                 ui.post(() -> {
                     load();
-                    if (att.isVideoCircle()) {
+                    if (att.isGif()) {
+                        Toast.makeText(ChatActivity.this,
+                                L.t("GIF играет в чате — нажмите Play"),
+                                Toast.LENGTH_SHORT).show();
+                    } else if (att.isVideoCircle()) {
                         Toast.makeText(ChatActivity.this,
                                 L.t("Видеокружок играет в чате — нажмите Play"),
+                                Toast.LENGTH_SHORT).show();
+                    } else if (att.isVideo()) {
+                        Toast.makeText(ChatActivity.this,
+                                L.t("Видео играет в чате — нажмите Play"),
                                 Toast.LENGTH_SHORT).show();
                     } else {
                         openDownloaded(msg, att);
@@ -1672,23 +1679,13 @@ public class ChatActivity extends Activity {
 
     private void openDownloaded(MailMessage msg, AttachmentInfo att) {
         if (att.path == null || !new File(att.path).exists()) return;
-        if (att.isGif()) {
-            Intent gi = new Intent(this, GifActivity.class);
-            gi.putExtra(GifActivity.EXTRA_PATH, att.path);
-            startActivity(gi);
-            return;
-        }
-        if (att.isVideo()) {
-            if (att.isVideoCircle()) {
-                // Кружок играет сразу в пузыре, без отдельного полноэкранного плеера.
-                load();
-                Toast.makeText(this, L.t("Видеокружок играет в чате — нажмите Play"),
-                        Toast.LENGTH_SHORT).show();
-                return;
-            }
-            Intent vi = new Intent(this, VideoActivity.class);
-            vi.putExtra(VideoActivity.EXTRA_PATH, att.path);
-            startActivity(vi);
+        if (att.isGif() || att.isVideo()) {
+            // GIF, обычное видео и кружок играют прямо в пузыре — без отдельного экрана.
+            load();
+            Toast.makeText(this, L.t(att.isGif() ? "GIF играет в чате — нажмите Play"
+                            : att.isVideoCircle() ? "Видеокружок играет в чате — нажмите Play"
+                            : "Видео играет в чате — нажмите Play"),
+                    Toast.LENGTH_SHORT).show();
             return;
         }
         if (att.isImage()) {
@@ -1945,10 +1942,10 @@ public class ChatActivity extends Activity {
     }
 
     /**
-     * Кнопка отправки: короткий тап — отправить текст/вложения,
-     * удержание 1 секунду — запись выбранного голосового или видеокружка.
+     * Кнопка режима: тап — переключить голосовое/кружок,
+     * удержание 1 секунду — записать выбранный формат.
      */
-    private boolean onSendTouch(MotionEvent e) {
+    private boolean onModeTouch(MotionEvent e) {
         int action = e.getActionMasked();
         if (action == MotionEvent.ACTION_DOWN) {
             sendDown = true;
@@ -1963,7 +1960,7 @@ public class ChatActivity extends Activity {
             if (holdRecording) {
                 finishHoldRecording();
             } else if (action == MotionEvent.ACTION_UP && !sendLong) {
-                send();
+                cycleSendMode();
             }
             sendLong = false;
             return true;
@@ -2090,8 +2087,10 @@ public class ChatActivity extends Activity {
                 sendEmoji.setVisibility(View.VISIBLE);
             }
             if (btnSendIcon != null) btnSendIcon.setVisibility(View.INVISIBLE);
-            if (btnSendMode != null) btnSendMode.setVisibility(View.INVISIBLE);
+            // Кнопку режима не прячем: палец всё ещё держит именно её.
+            if (btnSendMode != null) btnSendMode.setAlpha(0.55f);
         } else {
+            if (btnSendMode != null) btnSendMode.setAlpha(1f);
             if (btnSendMode != null) btnSendMode.setVisibility(View.VISIBLE);
             updateSendModeIcon();
         }
@@ -2459,7 +2458,7 @@ public class ChatActivity extends Activity {
         }
     }
 
-    /** Видео из галереи/файлов: обычное вложение, проигрывается в VideoActivity. */
+    /** Видео из галереи/файлов: обычное вложение, проигрывается в пузыре. */
     private void pickVideo() {
         Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         i.addCategory(Intent.CATEGORY_OPENABLE);
@@ -2916,7 +2915,7 @@ public class ChatActivity extends Activity {
     }
 
     private void send() {
-        if (debugChat) return;
+        if (debugChat || holdRecording) return;
         if (peerEmail.length() == 0) {
             Toast.makeText(this, L.t("Нет адреса получателя"), Toast.LENGTH_SHORT).show();
             return;

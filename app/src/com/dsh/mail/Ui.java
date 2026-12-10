@@ -14,6 +14,7 @@ import android.text.format.DateFormat;
 import android.util.TypedValue;
 import android.view.View;
 import android.view.WindowInsets;
+import android.widget.ImageView;
 
 import java.util.Calendar;
 
@@ -59,6 +60,23 @@ public final class Ui {
 
     public static int dp(Context c, float v) {
         return (int) (c.getResources().getDisplayMetrics().density * v + 0.5f);
+    }
+
+    /** Кнопка Play: ровный векторный треугольник, а не эмодзи. */
+    public static ImageView playButton(Context c, int size) {
+        ImageView v = new ImageView(c);
+        v.setImageResource(R.drawable.ic_play);
+        v.setColorFilter(Color.WHITE);
+        v.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        int pad = Math.max(1, Math.round(size * 0.30f));
+        v.setPadding(pad, pad, pad, pad);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setShape(GradientDrawable.OVAL);
+        bg.setColor(0xAA000000);
+        bg.setStroke(Math.max(1, dp(c, 1)), 0x99FFFFFF);
+        v.setBackground(bg);
+        v.setContentDescription(L.t("Воспроизвести"));
+        return v;
     }
 
     public static GradientDrawable circle(int color) {

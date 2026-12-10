@@ -1,6 +1,7 @@
 package com.dsh.mail;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.app.Dialog;
 import android.content.ContentUris;
 import android.content.ContentResolver;
@@ -54,15 +55,22 @@ public class AttachSheet {
         public final String title;
         public final String subtitle;
         public final long duration;
-        /** Папка MediaStore, к которой относится фото; null у музыки. */
+        /** Папка MediaStore, к которой относится фото; null у музыки/видео. */
         public final String bucket;
+        /** Элемент MediaStore.Video — для миниатюры в списке видео. */
+        public final boolean video;
 
         public Item(Uri uri, String fallback, boolean image, String title, String subtitle, long duration) {
-            this(uri, fallback, image, title, subtitle, duration, null);
+            this(uri, fallback, image, title, subtitle, duration, null, false);
         }
 
         public Item(Uri uri, String fallback, boolean image, String title, String subtitle,
                     long duration, String bucket) {
+            this(uri, fallback, image, title, subtitle, duration, bucket, false);
+        }
+
+        public Item(Uri uri, String fallback, boolean image, String title, String subtitle,
+                    long duration, String bucket, boolean video) {
             this.uri = uri;
             this.fallback = fallback;
             this.image = image;
@@ -70,6 +78,7 @@ public class AttachSheet {
             this.subtitle = subtitle;
             this.duration = duration;
             this.bucket = bucket;
+            this.video = video;
         }
     }
 
@@ -96,7 +105,8 @@ public class AttachSheet {
     }
     private static final int TAB_GALLERY = 0;
     private static final int TAB_FILE = 1;
-    private static final int TAB_MUSIC = 2;
+    private static final int TAB_VIDEO = 2;
+    private static final int TAB_MUSIC = 3;
 
     private final Activity a;
     private final ExecutorService worker = Executors.newFixedThreadPool(2);
@@ -110,8 +120,10 @@ public class AttachSheet {
     private final List<Item> allGallery = new ArrayList<Item>();
     private final List<Item> gallery = new ArrayList<Item>();
     private final List<Item> music = new ArrayList<Item>();
+    private final List<Item> videos = new ArrayList<Item>();
     private final List<Bucket> buckets = new ArrayList<Bucket>();
     private final Map<String, TextView> musicChecks = new LinkedHashMap<String, TextView>();
+    private final Map<String, TextView> videoChecks = new LinkedHashMap<String, TextView>();
 
     private Listener listener;
     private Dialog dialog;
@@ -119,7 +131,7 @@ public class AttachSheet {
     private FrameLayout content;
     private GridView grid;
     private LinearLayout tabs;
-    private LinearLayout[] tabViews = new LinearLayout[3];
+    private LinearLayout[] tabViews = new LinearLayout[4];
     private TextView status;
     private TextView fab;
     private TextView fabBadge;
@@ -266,7 +278,8 @@ public class AttachSheet {
         tabs.setPadding(0, 0, 0, nav);
         addTab(0, "🖼", L.t("Галерея"), 0xFF2B92F6);
         addTab(1, "📄", L.t("Файл"), 0xFF24B3E7);
-        addTab(2, "🎵", L.t("Музыка"), 0xFFF58E36);
+        addTab(2, "🎬", L.t("Видео"), 0xFF7A5AF8);
+        addTab(3, "🎵", L.t("Музыка"), 0xFFF58E36);
 
         fabWrap = new FrameLayout(a);
         FrameLayout.LayoutParams fwp = new FrameLayout.LayoutParams(dp(66), dp(66));
@@ -402,12 +415,22 @@ public class AttachSheet {
         updateTabs();
         if (current == TAB_GALLERY) loadGallery();
         else if (current == TAB_MUSIC) loadMusic();
+        else if (current == TAB_VIDEO) loadVideos();
         else showFiles();
     }
 
     private boolean granted(String p) {
         if (Build.VERSION.SDK_INT < 23) return true;
-        return a.checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED;
+        if (a.checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED) return true;
+        // Android 14+ может выдать не полный доступ к галерее, а «выбранные
+        // фото и видео». Этого достаточно, чтобы показать выбранное.
+        if (Build.VERSION.SDK_INT >= 34
+                && (p.equals("android.permission.READ_MEDIA_IMAGES")
+                || p.equals("android.permission.READ_MEDIA_VIDEO"))) {
+            return a.checkSelfPermission("android.permission.READ_MEDIA_VISUAL_USER_SELECTED")
+                    == PackageManager.PERMISSION_GRANTED;
+        }
+        return false;
     }
 
     private String mediaPermission(boolean images) {
@@ -418,8 +441,20 @@ public class AttachSheet {
         return "android.permission.READ_EXTERNAL_STORAGE";
     }
 
+    private String videoPermission() {
+        if (Build.VERSION.SDK_INT >= 33) return "android.permission.READ_MEDIA_VIDEO";
+        return "android.permission.READ_EXTERNAL_STORAGE";
+    }
+
     private boolean ensureMedia(boolean images) {
-        String p = mediaPermission(images);
+        return ensurePermission(mediaPermission(images));
+    }
+
+    private boolean ensureVideo() {
+        return ensurePermission(videoPermission());
+    }
+
+    private boolean ensurePermission(String p) {
         if (granted(p)) {
             requestedPerm = null;
             return true;
@@ -461,56 +496,62 @@ public class AttachSheet {
             grid.setVerticalScrollBarEnabled(false);
             grid.setAdapter(new GalleryAdapter());
         }
-        // Полоска альбомов не прокручивается вместе с сеткой: она висит сверху,
-        // а сетка получает отступ, чтобы первые фото не прятались под чипами.
-        boolean hasFolders = buckets.size() > 1;
-        grid.setPadding(dp(2), dp(hasFolders ? 46 : 2), dp(2), dp(2));
         content.removeAllViews();
-        if (hasFolders) {
-            HorizontalScrollView bar = new HorizontalScrollView(a);
-            bar.setHorizontalScrollBarEnabled(false);
-            bar.setFillViewport(false);
-            bar.setBackgroundColor(Ui.attr(a, R.attr.c_bar));
-            LinearLayout row = new LinearLayout(a);
-            row.setOrientation(LinearLayout.HORIZONTAL);
-            row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setPadding(dp(8), dp(5), dp(8), dp(5));
-            bar.addView(row, new FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT));
-            row.addView(folderChip(null, L.t("Все") + "  " + allGallery.size()));
-            for (Bucket b : buckets) {
-                row.addView(folderChip(b.id, b.name + "  " + b.count));
-            }
-            content.addView(bar, new FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, dp(46), Gravity.TOP));
-        }
+        // Папки больше не занимают целую строку чипов: сверху один выпадающий
+        // список, по умолчанию «Все изображения».
+        TextView folder = new TextView(a);
+        folder.setText(folderName() + "  ▾");
+        folder.setTextSize(13);
+        folder.setTextColor(Ui.attr(a, R.attr.c_text));
+        folder.setGravity(Gravity.CENTER_VERTICAL);
+        folder.setSingleLine(true);
+        folder.setPadding(dp(14), 0, dp(12), 0);
+        GradientDrawable fbg = new GradientDrawable();
+        fbg.setColor(Ui.attr(a, R.attr.c_chip));
+        fbg.setCornerRadius(dp(14));
+        folder.setBackground(fbg);
+        folder.setOnClickListener(v -> showFolderMenu());
+        FrameLayout.LayoutParams flp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(38), Gravity.TOP);
+        flp.leftMargin = dp(8);
+        flp.rightMargin = dp(8);
+        flp.topMargin = dp(4);
+        content.addView(folder, flp);
+
+        grid.setPadding(dp(2), dp(48), dp(2), dp(2));
         content.addView(grid, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        // Сетка добавляется после полоски и иначе перекрыла бы её прозрачным
-        // (но всё равно перехватывающим касания) слоем.
-        if (hasFolders) content.getChildAt(0).bringToFront();
         if (grid.getAdapter() != null) ((BaseAdapter) grid.getAdapter()).notifyDataSetChanged();
     }
 
-    /** Чип альбома; null — «Все фото». */
-    private View folderChip(final String id, String label) {
-        TextView v = chip(label, x -> selectFolder(id));
-        v.setTextSize(12);
-        v.setSingleLine(true);
-        v.setPadding(dp(12), 0, dp(12), 0);
-        boolean on = id == null ? folderId == null : id.equals(folderId);
-        if (on) {
-            GradientDrawable bg = new GradientDrawable();
-            bg.setColor(Ui.attr(a, R.attr.c_accent));
-            bg.setCornerRadius(dp(22));
-            v.setBackground(bg);
-            v.setTextColor(Ui.attr(a, R.attr.c_on_accent));
+    private String folderName() {
+        if (folderId == null) return L.t("Все изображения");
+        for (Bucket b : buckets) {
+            if (b.id.equals(folderId)) return b.name;
         }
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, dp(32));
-        lp.rightMargin = dp(6);
-        v.setLayoutParams(lp);
-        return v;
+        return L.t("Все изображения");
+    }
+
+    private void showFolderMenu() {
+        final List<String> labels = new ArrayList<String>();
+        final List<String> ids = new ArrayList<String>();
+        labels.add(L.t("Все изображения") + "  " + allGallery.size());
+        ids.add(null);
+        int checked = 0;
+        for (int i = 0; i < buckets.size(); i++) {
+            Bucket b = buckets.get(i);
+            labels.add(b.name + "  " + b.count);
+            ids.add(b.id);
+            if (b.id.equals(folderId)) checked = i + 1;
+        }
+        new AlertDialog.Builder(a)
+                .setTitle(L.t("Папки"))
+                .setSingleChoiceItems(labels.toArray(new String[0]), checked, (d, w) -> {
+                    selectFolder(ids.get(w));
+                    d.dismiss();
+                })
+                .setNegativeButton(L.t("Отмена"), null)
+                .show();
     }
 
     private void selectFolder(String id) {
@@ -692,6 +733,11 @@ public class AttachSheet {
                 if (Build.VERSION.SDK_INT >= 29) {
                     bm = a.getContentResolver().loadThumbnail(it.uri,
                             new Size(dp(220), dp(220)), null);
+                } else if (it.video) {
+                    long id = ContentUris.parseId(it.uri);
+                    bm = MediaStore.Video.Thumbnails.getThumbnail(
+                            a.getContentResolver(), id,
+                            MediaStore.Video.Thumbnails.MINI_KIND, null);
                 } else {
                     long id = ContentUris.parseId(it.uri);
                     bm = MediaStore.Images.Thumbnails.getThumbnail(
@@ -750,6 +796,132 @@ public class AttachSheet {
                 else showMusic();
             });
         });
+    }
+
+    private void loadVideos() {
+        if (!ensureVideo()) return;
+        if (!videos.isEmpty()) {
+            showVideos();
+            return;
+        }
+        showStatus(L.t("Загружаю видео…"));
+        worker.execute(() -> {
+            final List<Item> out = new ArrayList<Item>();
+            Cursor c = null;
+            try {
+                c = a.getContentResolver().query(MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                        new String[]{MediaStore.Video.Media._ID,
+                                MediaStore.Video.Media.DISPLAY_NAME,
+                                MediaStore.Video.Media.TITLE,
+                                MediaStore.Video.Media.DURATION},
+                        null, null, MediaStore.Video.Media.DATE_ADDED + " DESC");
+                while (c != null && c.moveToNext() && out.size() < 1000) {
+                    long id = c.getLong(0);
+                    String name = c.getString(1);
+                    String title = c.getString(2);
+                    long dur = c.getLong(3);
+                    if (name == null || name.length() == 0) name = "video_" + id + ".mp4";
+                    if (title == null || title.trim().length() == 0) {
+                        title = name;
+                        int dot = title.lastIndexOf('.');
+                        if (dot > 0) title = title.substring(0, dot);
+                    }
+                    out.add(new Item(ContentUris.withAppendedId(
+                            MediaStore.Video.Media.EXTERNAL_CONTENT_URI, id),
+                            name, false, title, "", dur, null, true));
+                }
+            } catch (Throwable ignored) {
+            } finally {
+                if (c != null) try {
+                    c.close();
+                } catch (Throwable ignored) {
+                }
+            }
+            a.runOnUiThread(() -> {
+                if (dialog == null || !dialog.isShowing()) return;
+                videos.clear();
+                videos.addAll(out);
+                if (videos.isEmpty()) showStatus(L.t("На телефоне нет видео"));
+                else showVideos();
+            });
+        });
+    }
+
+    private void showVideos() {
+        content.removeAllViews();
+        LinearLayout box = new LinearLayout(a);
+        box.setOrientation(LinearLayout.VERTICAL);
+        android.widget.ScrollView sc = new android.widget.ScrollView(a);
+        sc.setVerticalScrollBarEnabled(false);
+        sc.addView(box);
+        content.addView(sc, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        videoChecks.clear();
+        for (final Item it : videos) {
+            LinearLayout row = new LinearLayout(a);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(dp(12), dp(4), dp(12), dp(4));
+
+            FrameLayout thumbWrap = new FrameLayout(a);
+            ImageView thumb = new ImageView(a);
+            thumb.setId(201);
+            thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            thumb.setBackgroundColor(0xFF20242A);
+            thumbWrap.addView(thumb, new FrameLayout.LayoutParams(dp(56), dp(56)));
+            ImageView badge = Ui.playButton(a, dp(22));
+            FrameLayout.LayoutParams blp = new FrameLayout.LayoutParams(dp(22), dp(22));
+            blp.gravity = Gravity.BOTTOM | Gravity.RIGHT;
+            thumbWrap.addView(badge, blp);
+            row.addView(thumbWrap, new LinearLayout.LayoutParams(dp(58), dp(58)));
+
+            LinearLayout mid = new LinearLayout(a);
+            mid.setOrientation(LinearLayout.VERTICAL);
+            LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            mlp.leftMargin = dp(11);
+            row.addView(mid, mlp);
+
+            TextView title = new TextView(a);
+            title.setText(it.title);
+            title.setTextSize(14);
+            title.setSingleLine(true);
+            title.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            title.setTextColor(Ui.attr(a, R.attr.c_text));
+            mid.addView(title);
+
+            TextView sub = new TextView(a);
+            sub.setText(fmt(it.duration));
+            sub.setTextSize(11);
+            sub.setTextColor(Ui.attr(a, R.attr.c_text2));
+            mid.addView(sub);
+
+            final TextView check = new TextView(a);
+            check.setText(selected.containsKey(it.uri.toString()) ? "✓" : "");
+            check.setTextSize(14);
+            check.setGravity(Gravity.CENTER);
+            check.setTextColor(Color.WHITE);
+            check.setBackground(circle(selected.containsKey(it.uri.toString())));
+            row.addView(check, new LinearLayout.LayoutParams(dp(24), dp(24)));
+            videoChecks.put(it.uri.toString(), check);
+
+            row.setOnClickListener(v -> {
+                toggle(it);
+                check.setText(selected.containsKey(it.uri.toString()) ? "✓" : "");
+                check.setBackground(circle(selected.containsKey(it.uri.toString())));
+            });
+            String key = it.uri.toString();
+            thumb.setTag(key);
+            Bitmap cached = thumbs.get(key);
+            if (cached != null) thumb.setImageBitmap(cached);
+            else loadThumb(it, thumb);
+            box.addView(row, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(62)));
+            View line = new View(a);
+            line.setBackgroundColor(Ui.attr(a, R.attr.c_divider));
+            box.addView(line, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1));
+        }
+        box.setPadding(0, dp(2), 0, dp(74));
     }
 
     private void showMusic() {
@@ -926,6 +1098,12 @@ public class AttachSheet {
         }
         if (current == TAB_MUSIC) {
             for (Map.Entry<String, TextView> e : musicChecks.entrySet()) {
+                boolean on = selected.containsKey(e.getKey());
+                e.getValue().setText(on ? "✓" : "");
+                e.getValue().setBackground(circle(on));
+            }
+        } else if (current == TAB_VIDEO) {
+            for (Map.Entry<String, TextView> e : videoChecks.entrySet()) {
                 boolean on = selected.containsKey(e.getKey());
                 e.getValue().setText(on ? "✓" : "");
                 e.getValue().setBackground(circle(on));

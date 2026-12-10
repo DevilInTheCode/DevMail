@@ -76,18 +76,19 @@ public class AttachmentInfo {
         return "📎";
     }
 
-    /** Голосовое, а не музыкальный файл. Имя voice_*, Voice Message или формат диктофона. */
+    /**
+     * Голосовое, а не музыкальный файл. Надёжнее всего — имя, которое ставит
+     * диктофон приложения (voice_*) или другие клиенты (recording, «голос»).
+     * Формат сам по себе ничего не говорит: m4a/aac/ogg — это и музыка тоже.
+     */
     public boolean isVoice() {
         String n = name == null ? "" : name.toLowerCase(Locale.ROOT);
         if (n.contains("voice") || n.contains("голос") || n.contains("recording")
                 || n.contains("запис")) return true;
-        String ext = "";
         int dot = n.lastIndexOf('.');
-        if (dot >= 0) ext = n.substring(dot + 1);
-        if ("mp3".equals(ext) || "wav".equals(ext) || "flac".equals(ext)
-                || "m4b".equals(ext)) return false;
-        return "m4a".equals(ext) || "aac".equals(ext) || "amr".equals(ext)
-                || "opus".equals(ext) || "ogg".equals(ext);
+        String ext = dot >= 0 ? n.substring(dot + 1) : "";
+        // AMR практически всегда диктофон, а не музыка.
+        return "amr".equals(ext);
     }
 
     public String prettySize() {

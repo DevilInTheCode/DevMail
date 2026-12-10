@@ -117,12 +117,16 @@ public class VoiceView extends LinearLayout {
 
         bar = new SeekBar(c);
         LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
-                LayoutParams.MATCH_PARENT, Ui.dp(c, 24));
-        blp.topMargin = Ui.dp(c, 1);
+                LayoutParams.MATCH_PARENT, Ui.dp(c, 28));
+        blp.topMargin = Ui.dp(c, 2);
         bar.setLayoutParams(blp);
         bar.setMax(100);
         bar.setProgress(0);
-        bar.setPadding(0, 0, 0, 0);
+        // Ползунок в начале не должен обрезаться о край: оставляем ему место
+        // слева и справа и поднимаем выше соседних элементов.
+        bar.setPadding(Ui.dp(c, 12), 0, Ui.dp(c, 12), 0);
+        bar.setMinimumHeight(Ui.dp(c, 28));
+        bar.setElevation(Ui.dp(c, 1));
         bar.setSplitTrack(false);
         bar.setProgressTintList(ColorStateList.valueOf(Ui.attr(c, R.attr.c_accent)));
         bar.setThumbTintList(ColorStateList.valueOf(Ui.attr(c, R.attr.c_accent)));
@@ -156,6 +160,7 @@ public class VoiceView extends LinearLayout {
             }
         });
         mid.addView(bar);
+        bar.bringToFront();
         addView(mid);
 
         LinearLayout.LayoutParams vlp = new LinearLayout.LayoutParams(

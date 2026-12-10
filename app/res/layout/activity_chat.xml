@@ -437,13 +437,15 @@
             android:text="Aa"
             android:textColor="?attr/c_text2"
             android:textSize="14sp"
-            android:contentDescription="Режим отправки" />
+            android:contentDescription="Режим записи" />
 
         <FrameLayout
+            android:id="@+id/sendBox"
             android:layout_width="46dp"
             android:layout_height="46dp"
             android:elevation="2dp"
-            android:background="@drawable/send_bg">
+            android:background="@drawable/send_bg"
+            android:contentDescription="Отправить">
 
             <ImageView
                 android:id="@+id/btnSend"

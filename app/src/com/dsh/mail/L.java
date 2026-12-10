@@ -588,6 +588,14 @@ public final class L {
                 "No media access. Allow it in the app settings.");
         DICT.put("Можно прикрепить не больше 10 файлов", "You can attach at most 10 files");
         DICT.put("Видео", "Video");
+        DICT.put("Все изображения", "All images");
+        DICT.put("Папки", "Folders");
+        DICT.put("Загружаю видео…", "Loading videos…");
+        DICT.put("На телефоне нет видео", "No videos on this phone");
+        DICT.put("Видеофайл", "Video file");
+        DICT.put("Воспроизвести", "Play");
+        DICT.put("GIF играет в чате — нажмите Play", "GIF plays in chat — tap Play");
+        DICT.put("Видео играет в чате — нажмите Play", "Video plays in chat — tap Play");
         DICT.put("ВИДЕОКРУЖКИ", "VIDEO NOTES");
         DICT.put("Видеокружок", "Video note");
         DICT.put("Камера видеокружков", "Video note camera");

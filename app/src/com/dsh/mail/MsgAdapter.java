@@ -176,16 +176,7 @@ public class MsgAdapter extends BaseAdapter {
         wrap.addView(gif, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        final TextView play = new TextView(ctx);
-        play.setText("▶");
-        play.setTextSize(24);
-        play.setTextColor(Color.WHITE);
-        play.setGravity(Gravity.CENTER);
-        GradientDrawable pb = new GradientDrawable();
-        pb.setShape(GradientDrawable.OVAL);
-        pb.setColor(0xAA000000);
-        pb.setStroke(dp(1), 0x99FFFFFF);
-        play.setBackground(pb);
+        final ImageView play = Ui.playButton(ctx, dp(54));
         FrameLayout.LayoutParams plp = new FrameLayout.LayoutParams(dp(54), dp(54));
         plp.gravity = Gravity.CENTER;
         wrap.addView(play, plp);
@@ -219,15 +210,13 @@ public class MsgAdapter extends BaseAdapter {
         media.setVisibility(View.VISIBLE);
     }
 
-    /** Видео: кадр, кнопка Play и длительность; сам плеер открывается по тапу. */
+    /** Видео и кружок: встроенный плеер с кадром и кнопкой Play, без отдельного экрана. */
     private void addVideoPreview(LinearLayout media, final MailMessage m,
                                  final AttachmentInfo a, int width) {
         boolean circle = a.isVideoCircle();
         int w = circle ? Math.min(dp(210), width) : width;
         int h = circle ? w : Math.max(dp(150), Math.min(dp(300), w * 9 / 16));
-        VideoPreview vp = new VideoPreview(ctx, a, circle, w, h, aa -> {
-            if (onAttach != null) onAttach.onAttach(m, aa);
-        });
+        VideoPreview vp = new VideoPreview(ctx, a, circle, w, h);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(w, h);
         lp.topMargin = dp(4);
         lp.bottomMargin = dp(3);
@@ -329,7 +318,7 @@ public class MsgAdapter extends BaseAdapter {
         if (a.isGif()) return "🎞";
         if (a.isVideo()) return "🎬";
         if (a.isImage()) return "🖼";
-        if (a.isAudio()) return "🎵";
+        if (a.isAudio()) return a.isVoice() ? "🎤" : "🔊";
         String n = a.name == null ? "" : a.name.toLowerCase(java.util.Locale.ROOT);
         if (n.endsWith(".pdf")) return "📕";
         if (n.endsWith(".doc") || n.endsWith(".docx") || n.endsWith(".rtf")) return "📄";

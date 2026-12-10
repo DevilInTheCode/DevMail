@@ -251,10 +251,15 @@ public class VideoNoteRecorder implements SurfaceHolder.Callback {
             recorder.setCamera(camera);
             recorder.setAudioSource(MediaRecorder.AudioSource.MIC);
             recorder.setVideoSource(MediaRecorder.VideoSource.CAMERA);
-            CamcorderProfile profile = CamcorderProfile.get(cameraId, CamcorderProfile.QUALITY_LOW);
+            CamcorderProfile profile = chooseProfile(cameraId);
             recorder.setProfile(profile);
-            // Профиль LOW уже экономит место; битрейт дополнительно ограничиваем.
-            recorder.setVideoEncodingBitRate(Math.min(profile.videoBitRate, 450000));
+            // 480p/720p и нормальный битрейт: кружок остаётся компактным,
+            // но не превращается в кашу из-за прежних 450 кбит/с.
+            int bitrate = Math.max(profile.videoBitRate, 1800000);
+            recorder.setVideoEncodingBitRate(Math.min(bitrate, 2500000));
+            int fps = profile.videoFrameRate > 0
+                    ? Math.min(30, Math.max(15, profile.videoFrameRate)) : 30;
+            recorder.setVideoFrameRate(fps);
             recorder.setOrientationHint(orientationHint);
             recorder.setOutputFile(output.getAbsolutePath());
             recorder.setPreviewDisplay(holder.getSurface());
@@ -270,6 +275,18 @@ public class VideoNoteRecorder implements SurfaceHolder.Callback {
         } catch (Throwable e) {
             fail(L.t("Не удалось записать видео: ") + e.getMessage());
         }
+    }
+
+    /** Лучший доступный профиль без 1080p-гиганта: 480p, затем 720p. */
+    private CamcorderProfile chooseProfile(int id) {
+        int[] order = new int[]{CamcorderProfile.QUALITY_480P,
+                CamcorderProfile.QUALITY_720P, CamcorderProfile.QUALITY_HIGH};
+        for (int q : order) {
+            if (CamcorderProfile.hasProfile(id, q)) {
+                return CamcorderProfile.get(id, q);
+            }
+        }
+        return CamcorderProfile.get(id, CamcorderProfile.QUALITY_LOW);
     }
 
     private void setDisplayOrientation(Camera cam, int id) {
