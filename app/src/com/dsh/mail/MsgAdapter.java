@@ -20,12 +20,15 @@ import android.widget.BaseAdapter;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.TextView;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 public class MsgAdapter extends BaseAdapter {
 
@@ -51,6 +54,11 @@ public class MsgAdapter extends BaseAdapter {
         void onFile(MailMessage m, AttachmentInfo a);
     }
 
+    /** Обычное видео: открыть полноэкранный плеер со списком видео этого письма. */
+    public interface OnVideo {
+        void onVideo(MailMessage m, AttachmentInfo a);
+    }
+
     /** Долгое нажатие в любом месте пузыря (не только по тексту). */
     public interface OnLongPress {
         void onLongPress(MailMessage m);
@@ -60,8 +68,11 @@ public class MsgAdapter extends BaseAdapter {
     private final List<Row> rows = new ArrayList<Row>();
     private OnAttach onAttach;
     private OnFile onFile;
+    private OnVideo onVideo;
     private OnLongPress onLongPress;
     private Map<Long, List<AttachmentInfo>> atts = new HashMap<Long, List<AttachmentInfo>>();
+    private final Set<Long> downloading = new HashSet<Long>();
+    private final Map<Long, Integer> downloadPercent = new HashMap<Long, Integer>();
     private long highlightId;
     /** id, до которого всё прочитано: более новые входящие подсвечиваются. */
     private long readMark;
@@ -78,6 +89,10 @@ public class MsgAdapter extends BaseAdapter {
 
     public void setOnFile(OnFile l) {
         onFile = l;
+    }
+
+    public void setOnVideo(OnVideo l) {
+        onVideo = l;
     }
 
     public void setOnLongPress(OnLongPress l) {
@@ -217,6 +232,11 @@ public class MsgAdapter extends BaseAdapter {
         int w = circle ? Math.min(dp(210), width) : width;
         int h = circle ? w : Math.max(dp(150), Math.min(dp(300), w * 9 / 16));
         VideoPreview vp = new VideoPreview(ctx, a, circle, w, h);
+        if (!circle) {
+            vp.setOpenAction(() -> {
+                if (onVideo != null) onVideo.onVideo(m, a);
+            });
+        }
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(w, h);
         lp.topMargin = dp(4);
         lp.bottomMargin = dp(3);
@@ -267,9 +287,8 @@ public class MsgAdapter extends BaseAdapter {
         title.setTextColor(Ui.attr(ctx, R.attr.c_text));
         title.setSingleLine(true);
         title.setEllipsize(TextUtils.TruncateAt.END);
-        // Картинки не подписываем именем: имя видно при полноэкранном просмотре.
-        title.setText(a.isImage() ? L.t("Фото")
-                : (a.name == null || a.name.length() == 0 ? L.t("Файл") : a.name));
+        // У всех вложений одна подпись — имя файла (получатель видит именно его).
+        title.setText(a.name == null || a.name.length() == 0 ? L.t("Файл") : a.name);
         texts.addView(title);
 
         String size = a.prettySize();
@@ -278,9 +297,6 @@ public class MsgAdapter extends BaseAdapter {
         if (!a.downloaded()) {
             if (sub.length() > 0) sub.append(" · ");
             sub.append("⬇ ").append(L.t("Загрузить"));
-        } else if (a.isImage()) {
-            if (sub.length() > 0) sub.append(" · ");
-            sub.append(L.t("Фото"));
         }
         if (sub.length() > 0) {
             TextView subText = new TextView(ctx);
@@ -291,6 +307,27 @@ public class MsgAdapter extends BaseAdapter {
             subText.setText(sub.toString());
             subText.setPadding(0, dp(2), 0, 0);
             texts.addView(subText);
+        }
+        if (!a.downloaded() && downloading.contains(a.id)) {
+            ProgressBar pb = new ProgressBar(ctx, null,
+                    android.R.attr.progressBarStyleHorizontal);
+            pb.setMinimumHeight(0);
+            pb.setPadding(0, 0, 0, 0);
+            pb.setMax(100);
+            Integer pct = downloadPercent.get(a.id);
+            if (pct == null || pct < 0) {
+                pb.setIndeterminate(true);
+            } else {
+                pb.setProgress(pct);
+            }
+            pb.setProgressTintList(android.content.res.ColorStateList.valueOf(
+                    Ui.attr(ctx, R.attr.c_accent)));
+            pb.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(
+                    Ui.attr(ctx, R.attr.c_divider)));
+            LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(3));
+            plp.topMargin = dp(4);
+            texts.addView(pb, plp);
         }
 
         TextView action = new TextView(ctx);
@@ -303,7 +340,8 @@ public class MsgAdapter extends BaseAdapter {
         card.addView(action);
 
         card.setOnClickListener(x -> {
-            if (a.isImage() || ((a.isAudio() || a.isVideo()) && !a.downloaded())) {
+            // Всё, что ещё не скачано, сначала тянем с прогрессом.
+            if (!a.downloaded() || a.isImage()) {
                 if (onAttach != null) onAttach.onAttach(m, a);
             } else if (onFile != null) {
                 onFile.onFile(m, a);
@@ -312,6 +350,25 @@ public class MsgAdapter extends BaseAdapter {
             }
         });
         box.addView(card);
+    }
+
+    /** Показывает прогресс скачивания вложения под его карточкой. */
+    public void startDownload(long attachmentId) {
+        downloading.add(attachmentId);
+        downloadPercent.put(attachmentId, -1);
+        notifyDataSetChanged();
+    }
+
+    public void updateDownload(long attachmentId, int percent) {
+        if (!downloading.contains(attachmentId)) return;
+        downloadPercent.put(attachmentId, percent);
+        notifyDataSetChanged();
+    }
+
+    public void finishDownload(long attachmentId) {
+        downloading.remove(attachmentId);
+        downloadPercent.remove(attachmentId);
+        notifyDataSetChanged();
     }
 
     private String fileIcon(AttachmentInfo a) {
@@ -569,7 +626,18 @@ public class MsgAdapter extends BaseAdapter {
             bubbleBg = m.enc ? (unread ? R.drawable.bubble_in_unread_enc : R.drawable.bubble_in_enc)
                     : (unread ? R.drawable.bubble_in_unread : R.drawable.bubble_in);
         }
-        v.findViewById(R.id.bubble).setBackgroundResource(bubbleBg);
+        // Тонкая цветная полоса у левого края пузыря: входящие — синие,
+        // исходящие — акцентным цветом темы. Её видно, не читая текст.
+        View bubbleView = v.findViewById(R.id.bubble);
+        float radius = dp(18);
+        float small = dp(6);
+        float[] radii = out
+                ? new float[]{radius, radius, small, small, small, small, radius, radius}
+                : new float[]{small, small, radius, radius, radius, radius, radius, radius};
+        int barColor = out ? Ui.attr(ctx, R.attr.c_accent) : 0xFF4C8DFF;
+        bubbleView.setBackground(new BubbleBarDrawable(
+                ctx.getResources().getDrawable(bubbleBg, ctx.getTheme()),
+                barColor, dp(3), radii));
         View quoteBox = v.findViewById(R.id.quoteBox);
         if (m.quoteText != null && m.quoteText.trim().length() > 0) {
             quoteBox.setVisibility(View.VISIBLE);

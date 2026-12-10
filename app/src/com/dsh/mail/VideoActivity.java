@@ -1,143 +1,259 @@
 package com.dsh.mail;
 
 import android.app.Activity;
+import android.content.Intent;
+import android.content.res.ColorStateList;
+import android.graphics.Color;
 import android.graphics.Matrix;
-import android.graphics.Outline;
 import android.graphics.SurfaceTexture;
+import android.graphics.drawable.GradientDrawable;
 import android.media.MediaPlayer;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.view.GestureDetector;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.Surface;
 import android.view.TextureView;
 import android.view.View;
-import android.view.ViewOutlineProvider;
-import android.view.Window;
+import android.view.ViewGroup;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
 import android.widget.SeekBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
 import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.util.ArrayList;
 import java.util.Locale;
 
-/** Полноэкранный проигрыватель видео и видеокружков без сторонних библиотек. */
+/**
+ * Полноэкранный видеоплеер в оформлении просмотрщика картинок:
+ * крест и «Поделиться» сверху, номер ролика по центру, имя файла снизу,
+ * свайп влево/вправо между видео, play/pause и перемотка.
+ */
 public class VideoActivity extends Activity {
 
     public static final String EXTRA_PATH = "path";
-    public static final String EXTRA_CIRCLE = "circle";
+    public static final String EXTRA_NAME = "name";
+    public static final String EXTRA_PATHS = "paths";
+    public static final String EXTRA_NAMES = "names";
+    public static final String EXTRA_INDEX = "index";
 
     private final Handler ui = new Handler(Looper.getMainLooper());
+    private final ArrayList<String> paths = new ArrayList<String>();
+    private final ArrayList<String> names = new ArrayList<String>();
+
     private TextureView texture;
     private MediaPlayer player;
     private Surface surface;
     private SeekBar seek;
-    private TextView playBtn;
+    private ImageView playPause;
+    private ImageView centerPlay;
     private TextView time;
-    private FrameLayout stage;
-    private String path;
-    private boolean circle;
-    private boolean prepared;
+    private TextView name;
+    private TextView counter;
+    private TextView loading;
+    private GestureDetector gestures;
+
+    private int position;
     private int videoW;
     private int videoH;
+    private boolean prepared;
+    private boolean completed;
+    private boolean seeking;
+
     private final Runnable tick = new Runnable() {
         @Override
         public void run() {
-            updateProgress();
-            if (player != null && player.isPlaying()) ui.postDelayed(this, 400);
+            if (player == null || !prepared) return;
+            if (!seeking) updateProgress();
+            if (player.isPlaying()) ui.postDelayed(this, 300);
         }
     };
 
+    private int dp(float v) {
+        return (int) (v * getResources().getDisplayMetrics().density + 0.5f);
+    }
+
     @Override
     protected void onCreate(Bundle b) {
-        setTheme(Themes.style(this));
         super.onCreate(b);
-        path = getIntent().getStringExtra(EXTRA_PATH);
-        circle = getIntent().getBooleanExtra(EXTRA_CIRCLE, false);
-        if (path == null || !new File(path).isFile()) {
+
+        ArrayList<String> extraPaths = getIntent().getStringArrayListExtra(EXTRA_PATHS);
+        ArrayList<String> extraNames = getIntent().getStringArrayListExtra(EXTRA_NAMES);
+        if (extraPaths != null && !extraPaths.isEmpty()) {
+            paths.addAll(extraPaths);
+            if (extraNames != null) names.addAll(extraNames);
+        } else {
+            String path = getIntent().getStringExtra(EXTRA_PATH);
+            if (path != null) paths.add(path);
+            String title = getIntent().getStringExtra(EXTRA_NAME);
+            if (title != null) names.add(title);
+        }
+        position = getIntent().getIntExtra(EXTRA_INDEX, 0);
+        if (position < 0 || position >= paths.size()) position = 0;
+        if (paths.isEmpty()) {
             Toast.makeText(this, L.t("Видео не найдено"), Toast.LENGTH_SHORT).show();
             finish();
             return;
         }
-        Window w = getWindow();
-        w.setStatusBarColor(0xFF000000);
-        w.setNavigationBarColor(0xFF000000);
 
         FrameLayout root = new FrameLayout(this);
-        root.setBackgroundColor(0xFF000000);
-        setContentView(root);
-
-        stage = new FrameLayout(this);
-        FrameLayout.LayoutParams slp;
-        if (circle) {
-            int side = Math.min(getResources().getDisplayMetrics().widthPixels,
-                    getResources().getDisplayMetrics().heightPixels);
-            side = (int) (side * 0.82f);
-            slp = new FrameLayout.LayoutParams(side, side, Gravity.CENTER);
-        } else {
-            slp = new FrameLayout.LayoutParams(
-                    FrameLayout.LayoutParams.MATCH_PARENT,
-                    FrameLayout.LayoutParams.MATCH_PARENT);
-        }
-        root.addView(stage, slp);
+        root.setId(View.generateViewId());
+        root.setBackgroundColor(Color.BLACK);
 
         texture = new TextureView(this);
-        if (circle) {
-            texture.setClipToOutline(true);
-            texture.setOutlineProvider(new ViewOutlineProvider() {
-                @Override
-                public void getOutline(View view, Outline outline) {
-                    outline.setOval(0, 0, view.getWidth(), view.getHeight());
-                }
-            });
-        }
-        stage.addView(texture, new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        texture.setLayoutParams(new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        texture.setSurfaceTextureListener(new TextureView.SurfaceTextureListener() {
+            @Override
+            public void onSurfaceTextureAvailable(SurfaceTexture st, int width, int height) {
+                if (surface == null) surface = new Surface(st);
+                if (player == null) open();
+                applyTransform();
+            }
+
+            @Override
+            public void onSurfaceTextureSizeChanged(SurfaceTexture st, int width, int height) {
+                applyTransform();
+            }
+
+            @Override
+            public boolean onSurfaceTextureDestroyed(SurfaceTexture st) {
+                releasePlayer();
+                return true;
+            }
+
+            @Override
+            public void onSurfaceTextureUpdated(SurfaceTexture st) {
+            }
+        });
+        root.addView(texture);
+
+        loading = new TextView(this);
+        loading.setText(L.t("Загрузка…"));
+        loading.setTextSize(13);
+        loading.setTextColor(Color.WHITE);
+        loading.setGravity(Gravity.CENTER);
+        loading.setBackgroundResource(R.drawable.chip_bg);
+        loading.setPadding(dp(14), dp(8), dp(14), dp(8));
+        FrameLayout.LayoutParams llp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.CENTER);
+        root.addView(loading, llp);
+
+        int top = dp(12);
 
         TextView close = new TextView(this);
-        close.setText("✕");
-        close.setTextSize(22);
-        close.setTextColor(0xFFFFFFFF);
-        close.setGravity(Gravity.CENTER);
-        close.setBackgroundColor(0x66000000);
         FrameLayout.LayoutParams clp = new FrameLayout.LayoutParams(dp(44), dp(44));
         clp.gravity = Gravity.TOP | Gravity.LEFT;
-        clp.leftMargin = dp(10);
-        clp.topMargin = dp(10);
+        clp.leftMargin = dp(12);
+        clp.topMargin = top;
+        close.setLayoutParams(clp);
+        close.setText("✕");
+        close.setTextSize(18);
+        close.setTextColor(Color.WHITE);
+        close.setGravity(Gravity.CENTER);
+        close.setBackgroundResource(R.drawable.chip_bg);
         close.setOnClickListener(v -> finish());
-        root.addView(close, clp);
+        root.addView(close);
 
-        playBtn = new TextView(this);
-        playBtn.setText("▶");
-        playBtn.setTextSize(30);
-        playBtn.setTextColor(0xFFFFFFFF);
-        playBtn.setGravity(Gravity.CENTER);
-        playBtn.setBackgroundColor(0x88000000);
+        TextView share = new TextView(this);
+        FrameLayout.LayoutParams slp = new FrameLayout.LayoutParams(dp(44), dp(44));
+        slp.gravity = Gravity.TOP | Gravity.RIGHT;
+        slp.rightMargin = dp(12);
+        slp.topMargin = top;
+        share.setLayoutParams(slp);
+        share.setText("⤴");
+        share.setTextSize(18);
+        share.setTextColor(Color.WHITE);
+        share.setGravity(Gravity.CENTER);
+        share.setBackgroundResource(R.drawable.chip_bg);
+        share.setContentDescription(L.t("Поделиться"));
+        share.setOnClickListener(v -> shareCurrent());
+        root.addView(share);
+
+        counter = new TextView(this);
+        FrameLayout.LayoutParams clp2 = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(44));
+        clp2.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
+        clp2.topMargin = top;
+        counter.setLayoutParams(clp2);
+        counter.setTextSize(13);
+        counter.setTextColor(Color.WHITE);
+        counter.setGravity(Gravity.CENTER);
+        counter.setBackgroundResource(R.drawable.chip_bg);
+        counter.setPadding(dp(12), 0, dp(12), 0);
+        root.addView(counter);
+
+        centerPlay = Ui.playButton(this, dp(64));
         FrameLayout.LayoutParams plp = new FrameLayout.LayoutParams(dp(64), dp(64), Gravity.CENTER);
-        playBtn.setOnClickListener(v -> toggle());
-        root.addView(playBtn, plp);
+        centerPlay.setOnClickListener(v -> togglePlay());
+        root.addView(centerPlay, plp);
 
-        time = new TextView(this);
-        time.setTextColor(0xFFFFFFFF);
-        time.setTextSize(12);
-        time.setPadding(dp(8), dp(3), dp(8), dp(3));
-        time.setBackgroundColor(0x77000000);
-        FrameLayout.LayoutParams tlp = new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT);
-        tlp.gravity = Gravity.BOTTOM | Gravity.LEFT;
-        tlp.leftMargin = dp(14);
-        tlp.bottomMargin = dp(22);
-        root.addView(time, tlp);
+        LinearLayout bottom = new LinearLayout(this);
+        bottom.setOrientation(LinearLayout.VERTICAL);
+        bottom.setPadding(dp(12), dp(8), dp(12), dp(10));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(0x99000000);
+        bg.setCornerRadius(dp(16));
+        bottom.setBackground(bg);
+        FrameLayout.LayoutParams blp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        blp.gravity = Gravity.BOTTOM;
+        blp.leftMargin = dp(8);
+        blp.rightMargin = dp(8);
+        blp.bottomMargin = dp(8);
+        root.addView(bottom, blp);
+
+        name = new TextView(this);
+        name.setTextSize(12);
+        name.setTextColor(Color.WHITE);
+        name.setSingleLine(true);
+        name.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
+        name.setPadding(dp(8), dp(4), dp(8), dp(4));
+        name.setBackgroundResource(R.drawable.chip_bg);
+        LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        nlp.bottomMargin = dp(5);
+        bottom.addView(name, nlp);
+
+        LinearLayout controls = new LinearLayout(this);
+        controls.setOrientation(LinearLayout.HORIZONTAL);
+        controls.setGravity(Gravity.CENTER_VERTICAL);
+        bottom.addView(controls, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        playPause = new ImageView(this);
+        playPause.setImageResource(R.drawable.ic_pause);
+        playPause.setColorFilter(Color.WHITE);
+        playPause.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        playPause.setPadding(dp(8), dp(8), dp(8), dp(8));
+        GradientDrawable pb = new GradientDrawable();
+        pb.setShape(GradientDrawable.OVAL);
+        pb.setColor(0x44FFFFFF);
+        playPause.setBackground(pb);
+        playPause.setContentDescription(L.t("Пауза"));
+        playPause.setOnClickListener(v -> togglePlay());
+        controls.addView(playPause, new LinearLayout.LayoutParams(dp(40), dp(40)));
 
         seek = new SeekBar(this);
-        FrameLayout.LayoutParams klp = new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT, dp(40));
-        klp.gravity = Gravity.BOTTOM;
+        LinearLayout.LayoutParams klp = new LinearLayout.LayoutParams(0, dp(36), 1f);
         klp.leftMargin = dp(8);
         klp.rightMargin = dp(8);
-        klp.bottomMargin = dp(2);
+        seek.setLayoutParams(klp);
+        seek.setPadding(dp(10), 0, dp(10), 0);
+        seek.setProgressTintList(ColorStateList.valueOf(0xFFFFFFFF));
+        seek.setThumbTintList(ColorStateList.valueOf(0xFFFFFFFF));
+        seek.setProgressBackgroundTintList(ColorStateList.valueOf(0x66FFFFFF));
         seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override
             public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
@@ -149,72 +265,221 @@ public class VideoActivity extends Activity {
 
             @Override
             public void onStartTrackingTouch(SeekBar bar) {
+                seeking = true;
+                ui.removeCallbacks(tick);
             }
 
             @Override
             public void onStopTrackingTouch(SeekBar bar) {
+                seeking = false;
+                if (player != null && player.isPlaying()) ui.post(tick);
             }
         });
-        root.addView(seek, klp);
+        controls.addView(seek);
 
-        texture.setSurfaceTextureListener(new TextureView.SurfaceTextureListener() {
-            @Override
-            public void onSurfaceTextureAvailable(SurfaceTexture st, int width, int height) {
-                surface = new Surface(st);
-                open(surface);
-            }
+        time = new TextView(this);
+        time.setTextSize(11);
+        time.setTextColor(Color.WHITE);
+        time.setSingleLine(true);
+        controls.addView(time);
 
-            @Override
-            public void onSurfaceTextureSizeChanged(SurfaceTexture st, int width, int height) {
-                applyTransform();
-            }
+        setContentView(root);
+        Ui.edgeToEdge(this, root.getId());
 
+        gestures = new GestureDetector(this, new GestureDetector.SimpleOnGestureListener() {
             @Override
-            public boolean onSurfaceTextureDestroyed(SurfaceTexture st) {
-                release();
+            public boolean onDown(MotionEvent e) {
                 return true;
             }
 
             @Override
-            public void onSurfaceTextureUpdated(SurfaceTexture st) {
+            public boolean onSingleTapConfirmed(MotionEvent e) {
+                togglePlay();
+                return true;
+            }
+
+            @Override
+            public boolean onFling(MotionEvent e1, MotionEvent e2, float vx, float vy) {
+                if (e1 == null || e2 == null) return false;
+                float dx = e2.getX() - e1.getX();
+                float dy = e2.getY() - e1.getY();
+                if (Math.abs(dx) < dp(58) || Math.abs(dx) < Math.abs(dy) * 1.4f) return false;
+                if (Math.abs(vx) < dp(110)) return false;
+                if (dx < 0) showAt(position + 1);
+                else showAt(position - 1);
+                return true;
             }
         });
-        texture.setOnClickListener(v -> toggle());
+        texture.setOnTouchListener(new View.OnTouchListener() {
+            @Override
+            public boolean onTouch(View v, MotionEvent event) {
+                gestures.onTouchEvent(event);
+                return true;
+            }
+        });
+
+        showAt(position);
     }
 
-    private void open(Surface s) {
+    private String pathAt(int index) {
+        return index >= 0 && index < paths.size() ? paths.get(index) : null;
+    }
+
+    private String nameAt(int index) {
+        if (index < 0 || index >= names.size()) return "";
+        String n = names.get(index);
+        return n == null ? "" : n;
+    }
+
+    private void showAt(int index) {
+        if (index < 0 || index >= paths.size()) return;
+        position = index;
+        prepared = false;
+        completed = false;
+        seeking = false;
+        videoW = 0;
+        videoH = 0;
+        releasePlayer();
+        texture.setAlpha(0f);
+        texture.setVisibility(View.VISIBLE);
+        playPause.setVisibility(View.GONE);
+        centerPlay.setVisibility(View.GONE);
+        seek.setProgress(0);
+        seek.setEnabled(false);
+        time.setText("0:00 / 0:00");
+        loading.setVisibility(View.VISIBLE);
+
+        String title = nameAt(position);
+        if (title.length() == 0) {
+            String p = pathAt(position);
+            if (p != null) title = new File(p).getName();
+        }
+        if (title.length() == 0) title = L.t("Видео");
+        name.setText(title);
+        name.setVisibility(View.VISIBLE);
+        counter.setText((position + 1) + " / " + paths.size());
+        counter.setVisibility(View.VISIBLE);
+
+        final String path = pathAt(position);
+        if (path == null || !new File(path).isFile()) {
+            loading.setText(L.t("Видео не найдено"));
+            return;
+        }
+        loading.setText(L.t("Загрузка…"));
+        open();
+    }
+
+    private void open() {
+        if (player != null) return;
+        String path = pathAt(position);
+        if (path == null || !new File(path).isFile()) return;
+        if (surface == null) {
+            SurfaceTexture st = texture.getSurfaceTexture();
+            if (st == null) return;
+            surface = new Surface(st);
+        }
+        loading.setVisibility(View.VISIBLE);
         try {
-            player = new MediaPlayer();
-            player.setDataSource(this, Uri.fromFile(new File(path)));
-            player.setSurface(s);
-            player.setOnPreparedListener(mp -> {
-                prepared = true;
-                int dur = Math.max(1, mp.getDuration());
-                seek.setMax(dur);
-                mp.start();
-                playBtn.setVisibility(View.GONE);
-                ui.post(tick);
-            });
-            player.setOnVideoSizeChangedListener((mp, width, height) -> {
-                videoW = width;
-                videoH = height;
+            final MediaPlayer mp = new MediaPlayer();
+            player = mp;
+            mp.setDataSource(path);
+            mp.setSurface(surface);
+            mp.setOnVideoSizeChangedListener((m, w, h) -> {
+                if (player != m) return;
+                videoW = w;
+                videoH = h;
                 applyTransform();
             });
-            player.setOnCompletionListener(mp -> {
+            mp.setOnPreparedListener(m -> {
+                if (player != m) return;
                 prepared = true;
-                playBtn.setText("▶");
-                playBtn.setVisibility(View.VISIBLE);
+                completed = false;
+                int dur = Math.max(1, m.getDuration());
+                seek.setMax(dur);
+                seek.setEnabled(true);
+                seek.setProgress(0);
+                loading.setVisibility(View.GONE);
+                texture.setAlpha(1f);
+                m.start();
+                playPause.setImageResource(R.drawable.ic_pause);
+                playPause.setContentDescription(L.t("Пауза"));
+                playPause.setVisibility(View.VISIBLE);
+                centerPlay.setVisibility(View.GONE);
+                updateProgress();
+                ui.removeCallbacks(tick);
+                ui.post(tick);
+            });
+            mp.setOnCompletionListener(m -> {
+                if (player != m) return;
+                completed = true;
+                playPause.setImageResource(R.drawable.ic_play);
+                playPause.setContentDescription(L.t("Воспроизвести"));
+                centerPlay.setVisibility(View.VISIBLE);
+                ui.removeCallbacks(tick);
+                seek.setProgress(seek.getMax());
                 updateProgress();
             });
-            player.setOnErrorListener((mp, what, extra) -> {
-                Toast.makeText(VideoActivity.this, L.t("Не удалось воспроизвести видео"),
-                        Toast.LENGTH_SHORT).show();
+            mp.setOnErrorListener((m, what, extra) -> {
+                if (player == m) {
+                    loading.setText(L.t("Не удалось воспроизвести видео"));
+                    loading.setVisibility(View.VISIBLE);
+                    playPause.setVisibility(View.GONE);
+                    centerPlay.setVisibility(View.GONE);
+                }
                 return true;
             });
-            player.prepareAsync();
+            mp.prepareAsync();
         } catch (Throwable e) {
-            Toast.makeText(this, L.t("Не удалось воспроизвести видео"), Toast.LENGTH_SHORT).show();
+            releasePlayer();
+            loading.setText(L.t("Не удалось воспроизвести видео"));
+            loading.setVisibility(View.VISIBLE);
         }
+    }
+
+    private void togglePlay() {
+        if (player == null || !prepared) {
+            if (player == null) open();
+            return;
+        }
+        try {
+            if (player.isPlaying()) {
+                player.pause();
+                playPause.setImageResource(R.drawable.ic_play);
+                playPause.setContentDescription(L.t("Воспроизвести"));
+                centerPlay.setVisibility(View.VISIBLE);
+                ui.removeCallbacks(tick);
+            } else {
+                if (completed) {
+                    player.seekTo(0);
+                    completed = false;
+                }
+                player.start();
+                playPause.setImageResource(R.drawable.ic_pause);
+                playPause.setContentDescription(L.t("Пауза"));
+                centerPlay.setVisibility(View.GONE);
+                ui.removeCallbacks(tick);
+                ui.post(tick);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void updateProgress() {
+        if (player == null || !prepared) return;
+        int dur = Math.max(1, player.getDuration());
+        int pos = Math.max(0, Math.min(player.getCurrentPosition(), dur));
+        seek.setMax(dur);
+        seek.setProgress(pos);
+        time.setText(fmt(pos) + " / " + fmt(dur));
+        if (pos >= dur - 100 && !player.isPlaying()) {
+            playPause.setImageResource(R.drawable.ic_play);
+            centerPlay.setVisibility(View.VISIBLE);
+        }
+    }
+
+    private String fmt(int ms) {
+        int total = Math.max(0, ms) / 1000;
+        return String.format(Locale.US, "%d:%02d", total / 60, total % 60);
     }
 
     private void applyTransform() {
@@ -222,76 +487,97 @@ public class VideoActivity extends Activity {
         int vw = texture.getWidth();
         int vh = texture.getHeight();
         if (vw <= 0 || vh <= 0) return;
-        float scale = Math.max(vw / (float) videoW, vh / (float) videoH);
+        // Как у фото: вписываем ролик целиком, без обрезки по краям.
+        float scale = Math.min(vw / (float) videoW, vh / (float) videoH);
         Matrix m = new Matrix();
         m.setScale(scale, scale);
         m.postTranslate((vw - videoW * scale) / 2f, (vh - videoH * scale) / 2f);
         texture.setTransform(m);
     }
 
-    private void toggle() {
-        if (player == null || !prepared) return;
-        if (player.isPlaying()) {
-            player.pause();
-            playBtn.setText("▶");
-            playBtn.setVisibility(View.VISIBLE);
-            ui.removeCallbacks(tick);
-        } else {
-            int dur = player.getDuration();
-            if (dur > 0 && player.getCurrentPosition() >= dur - 100) player.seekTo(0);
-            player.start();
-            playBtn.setVisibility(View.GONE);
-            ui.post(tick);
+    private void shareCurrent() {
+        String path = pathAt(position);
+        if (path == null) return;
+        File f = new File(path);
+        if (!f.exists()) {
+            Toast.makeText(this, L.t("Файл не найден"), Toast.LENGTH_SHORT).show();
+            return;
+        }
+        try {
+            Uri uri = shareUri(f);
+            Intent i = new Intent(Intent.ACTION_SEND);
+            i.setType("video/*");
+            i.putExtra(Intent.EXTRA_STREAM, uri);
+            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivity(Intent.createChooser(i, L.t("Поделиться видео")));
+        } catch (Exception e) {
+            Toast.makeText(this, L.t("Не удалось поделиться: ") + e.getMessage(),
+                    Toast.LENGTH_LONG).show();
         }
     }
 
-    private void updateProgress() {
-        if (player == null || !prepared) return;
-        int pos = player.getCurrentPosition();
-        int dur = Math.max(1, player.getDuration());
-        seek.setProgress(Math.min(pos, dur));
-        time.setText(fmt(pos) + " / " + fmt(dur));
+    private Uri shareUri(File f) throws Exception {
+        File attDir = new File(getFilesDir(), "att");
+        File parent = f.getParentFile();
+        if (parent != null && parent.getAbsolutePath().equals(attDir.getAbsolutePath())) {
+            return Uri.parse("content://" + AttachProvider.AUTHORITY + "/att/"
+                    + Uri.encode(f.getName()));
+        }
+        File shareDir = new File(getCacheDir(), "share");
+        if (!shareDir.exists()) shareDir.mkdirs();
+        File copy = new File(shareDir, f.getName());
+        if (!copy.exists() || copy.length() != f.length()) {
+            try (InputStream in = new FileInputStream(f);
+                 OutputStream out = new FileOutputStream(copy)) {
+                byte[] buf = new byte[8192];
+                int n;
+                while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+            }
+        }
+        return Uri.parse("content://" + AttachProvider.AUTHORITY + "/share/"
+                + Uri.encode(copy.getName()));
     }
 
-    private String fmt(int ms) {
-        return String.format(Locale.US, "%d:%02d", ms / 60000, (ms / 1000) % 60);
+    private void releasePlayer() {
+        ui.removeCallbacks(tick);
+        MediaPlayer p = player;
+        player = null;
+        prepared = false;
+        if (p != null) {
+            try {
+                p.reset();
+            } catch (Throwable ignored) {
+            }
+            try {
+                p.release();
+            } catch (Throwable ignored) {
+            }
+        }
+        if (surface != null) {
+            try {
+                surface.release();
+            } catch (Throwable ignored) {
+            }
+            surface = null;
+        }
     }
 
     @Override
     protected void onPause() {
         super.onPause();
-        if (player != null && player.isPlaying()) {
+        if (player != null && prepared && player.isPlaying()) {
             player.pause();
-            playBtn.setText("▶");
-            playBtn.setVisibility(View.VISIBLE);
+            playPause.setImageResource(R.drawable.ic_play);
+            playPause.setContentDescription(L.t("Воспроизвести"));
+            centerPlay.setVisibility(View.VISIBLE);
         }
         ui.removeCallbacks(tick);
     }
 
     @Override
     protected void onDestroy() {
-        release();
+        releasePlayer();
         ui.removeCallbacksAndMessages(null);
         super.onDestroy();
-    }
-
-    private void release() {
-        try {
-            if (player != null) {
-                player.reset();
-                player.release();
-            }
-        } catch (Throwable ignored) {
-        }
-        player = null;
-        prepared = false;
-        if (surface != null) {
-            surface.release();
-            surface = null;
-        }
-    }
-
-    private int dp(float v) {
-        return (int) (v * getResources().getDisplayMetrics().density + 0.5f);
     }
 }

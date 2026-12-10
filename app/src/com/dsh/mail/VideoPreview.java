@@ -56,6 +56,7 @@ public class VideoPreview extends FrameLayout {
     private boolean finished;
     private int videoW;
     private int videoH;
+    private Runnable openAction;
 
     public VideoPreview(Context c, final AttachmentInfo a, boolean circle,
                         int width, int height) {
@@ -144,7 +145,15 @@ public class VideoPreview extends FrameLayout {
         addView(dur, dlp);
         loadDuration(a.path, dur);
 
-        setOnClickListener(v -> toggleInline());
+        setOnClickListener(v -> {
+            if (openAction != null) openAction.run();
+            else toggleInline();
+        });
+    }
+
+    /** Обычное видео открывается отдельным полноэкранным плеером. */
+    public void setOpenAction(Runnable action) {
+        openAction = action;
     }
 
     private void toggleInline() {

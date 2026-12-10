@@ -100,10 +100,10 @@ public class AttachStore {
     /** Нужно ли тянуть вложение сразу после синхронизации. */
     public static boolean shouldAuto(Context c, AttachmentInfo a) {
         int lv = level(c);
-        // Картинки при «160/640 КБ» качаем всегда, но ужимаем до лимита.
-        if (a.isImage() && (lv == K160 || lv == K640)) return true;
         long lim = limitBytes(lv);
         if (lim == Long.MAX_VALUE) return true;
+        // Строго по лимиту из настроек, без исключения для картинок:
+        // большие файлы не должны скачиваться сами, их тянем по нажатию.
         return a.size > 0 && a.size <= lim;
     }
 
@@ -124,8 +124,23 @@ public class AttachStore {
      * Достаёт вложение из сохранённого письма, при необходимости сжимает картинку
      * и запоминает путь в базе. Вызывать не из UI-потока.
      */
-    public static AttachmentInfo fetch(Context c, Db db, MailMessage msg, AttachmentInfo a) throws Exception {
-        if (a.downloaded()) return a;
+    public interface Progress {
+        /** -1 — точный размер пока неизвестен, 0..100 — проценты. */
+        void onProgress(int percent);
+    }
+
+    public static AttachmentInfo fetch(Context c, Db db, MailMessage msg, AttachmentInfo a)
+            throws Exception {
+        return fetch(c, db, msg, a, null);
+    }
+
+    public static AttachmentInfo fetch(Context c, Db db, MailMessage msg, AttachmentInfo a,
+                                       Progress progress) throws Exception {
+        if (a.downloaded()) {
+            if (progress != null) progress.onProgress(100);
+            return a;
+        }
+        if (progress != null) progress.onProgress(-1);
         if (a.part < 0) throw new Exception(L.t("вложение не найдено в письме"));
         if (msg.rawPath == null || !new File(msg.rawPath).exists()) {
             MailService.refetchRaw(c, db, msg);
@@ -158,10 +173,11 @@ public class AttachStore {
         int lv = level(c);
         // GIF нельзя перекодировать в WebP/JPEG: анимация потеряется.
         if (a.isImage() && !a.isGif() && (lv == K160 || lv == K640)) {
+            if (progress != null) progress.onProgress(-1);
             out = compress(c, src, a, lv);
-            if (out == null) out = copy(c, src, a);
+            if (out == null) out = copy(c, src, a, progress);
         } else {
-            out = copy(c, src, a);
+            out = copy(c, src, a, progress);
         }
         try {
             src.delete();
@@ -181,6 +197,7 @@ public class AttachStore {
             }
         }
         db.updateAttachment(a);
+        if (progress != null) progress.onProgress(100);
         return a;
     }
 
@@ -232,13 +249,30 @@ public class AttachStore {
     }
 
     private static File copy(Context c, File src, AttachmentInfo a) throws Exception {
+        return copy(c, src, a, null);
+    }
+
+    private static File copy(Context c, File src, AttachmentInfo a, Progress progress)
+            throws Exception {
         File out = new File(dir(c), "att" + a.id + "_" + safeName(a.name));
         InputStream in = new java.io.FileInputStream(src);
         OutputStream os = new FileOutputStream(out);
+        long total = Math.max(1, src.length());
+        long done = 0;
+        int last = -1;
         try {
             byte[] buf = new byte[16384];
             int n;
-            while ((n = in.read(buf)) > 0) os.write(buf, 0, n);
+            while ((n = in.read(buf)) > 0) {
+                os.write(buf, 0, n);
+                done += n;
+                int pct = (int) Math.min(99, done * 100 / total);
+                if (pct != last) {
+                    last = pct;
+                    if (progress != null) progress.onProgress(pct);
+                }
+            }
+            if (progress != null) progress.onProgress(100);
         } finally {
             try {
                 in.close();

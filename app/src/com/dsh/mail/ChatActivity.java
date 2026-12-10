@@ -253,6 +253,7 @@ public class ChatActivity extends Activity {
         adapter = new MsgAdapter(this);
         adapter.setOnAttach((mm, aa) -> onAttachmentTap(mm, aa));
         adapter.setOnFile((mm, aa) -> showFileActions(mm, aa));
+        adapter.setOnVideo((mm, aa) -> openVideo(mm, aa));
         adapter.setOnLongPress(mm -> {
             if (swipe != null && swipe.isActive()) return;
             showActions(mm);
@@ -1649,10 +1650,15 @@ public class ChatActivity extends Activity {
             return;
         }
         Toast.makeText(this, L.t("Загрузка вложения…"), Toast.LENGTH_SHORT).show();
+        if (adapter != null) adapter.startDownload(att.id);
         new Thread(() -> {
             try {
-                AttachStore.fetch(ChatActivity.this, db, msg, att);
+                AttachStore.fetch(ChatActivity.this, db, msg, att, percent ->
+                        ui.post(() -> {
+                            if (adapter != null) adapter.updateDownload(att.id, percent);
+                        }));
                 ui.post(() -> {
+                    if (adapter != null) adapter.finishDownload(att.id);
                     load();
                     if (att.isGif()) {
                         Toast.makeText(ChatActivity.this,
@@ -1663,29 +1669,35 @@ public class ChatActivity extends Activity {
                                 L.t("Видеокружок играет в чате — нажмите Play"),
                                 Toast.LENGTH_SHORT).show();
                     } else if (att.isVideo()) {
-                        Toast.makeText(ChatActivity.this,
-                                L.t("Видео играет в чате — нажмите Play"),
-                                Toast.LENGTH_SHORT).show();
+                        openVideo(msg, att);
                     } else {
                         openDownloaded(msg, att);
                     }
                 });
             } catch (final Exception e) {
-                ui.post(() -> Toast.makeText(ChatActivity.this,
-                        L.t("Не удалось открыть: ") + e.getMessage(), Toast.LENGTH_LONG).show());
+                ui.post(() -> {
+                    if (adapter != null) adapter.finishDownload(att.id);
+                    Toast.makeText(ChatActivity.this,
+                            L.t("Не удалось открыть: ") + e.getMessage(),
+                            Toast.LENGTH_LONG).show();
+                });
             }
         }).start();
     }
 
     private void openDownloaded(MailMessage msg, AttachmentInfo att) {
         if (att.path == null || !new File(att.path).exists()) return;
-        if (att.isGif() || att.isVideo()) {
-            // GIF, обычное видео и кружок играют прямо в пузыре — без отдельного экрана.
+        if (att.isGif() || att.isVideoCircle()) {
+            // GIF и кружок остаются в пузыре — как и раньше.
             load();
-            Toast.makeText(this, L.t(att.isGif() ? "GIF играет в чате — нажмите Play"
-                            : att.isVideoCircle() ? "Видеокружок играет в чате — нажмите Play"
-                            : "Видео играет в чате — нажмите Play"),
+            Toast.makeText(this, L.t(att.isGif()
+                            ? "GIF играет в чате — нажмите Play"
+                            : "Видеокружок играет в чате — нажмите Play"),
                     Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (att.isVideo()) {
+            openVideo(msg, att);
             return;
         }
         if (att.isImage()) {
@@ -1718,6 +1730,44 @@ public class ChatActivity extends Activity {
             return;
         }
         openFile(new File(att.path), att.mime);
+    }
+
+    /** Полноэкранный плеер со свайпом по всем обычным видео этого письма. */
+    private void openVideo(MailMessage msg, AttachmentInfo att) {
+        if (att == null || att.path == null || !new File(att.path).exists()) return;
+        ArrayList<String> paths = new ArrayList<String>();
+        ArrayList<String> names = new ArrayList<String>();
+        int index = -1;
+        if (msg != null) {
+            for (AttachmentInfo a : db.attachments(msg.id)) {
+                if (!a.isVideo() || a.isVideoCircle() || !a.downloaded()) continue;
+                if (a.id == att.id || (a.path != null && a.path.equals(att.path))) {
+                    index = paths.size();
+                }
+                paths.add(a.path);
+                names.add(a.name == null ? "" : a.name);
+            }
+        }
+        if (paths.isEmpty()) {
+            paths.add(att.path);
+            names.add(att.name == null ? "" : att.name);
+            index = 0;
+        } else if (index < 0) {
+            // Текущее видео почему-то не попало в список — ставим его первым.
+            paths.add(0, att.path);
+            names.add(0, att.name == null ? "" : att.name);
+            index = 0;
+        }
+        Intent i = new Intent(this, VideoActivity.class);
+        i.putStringArrayListExtra(VideoActivity.EXTRA_PATHS, paths);
+        i.putStringArrayListExtra(VideoActivity.EXTRA_NAMES, names);
+        i.putExtra(VideoActivity.EXTRA_INDEX, index);
+        try {
+            startActivity(i);
+        } catch (Exception e) {
+            Toast.makeText(this, L.t("Не удалось открыть: ") + e.getMessage(),
+                    Toast.LENGTH_LONG).show();
+        }
     }
 
     private Uri uriFor(File f) {
@@ -2634,8 +2684,9 @@ public class ChatActivity extends Activity {
             row.setPadding(0, Ui.dp(this, 3), 0, Ui.dp(this, 3));
 
             TextView name = new TextView(this);
-            String shown = looksVoice(f) ? L.t("Голосовое сообщение")
-                    : looksCircle(f) ? L.t("Видеокружок") : f.getName();
+            // Подпись — реальное имя файла, как его увидит получатель.
+            // Тип уже понятен по иконке (микрофон, видео, скрепка).
+            String shown = f.getName();
             name.setText(fileEmoji(f) + " " + shown + "  ·  " + attachSize(f.length()));
             name.setTextSize(13);
             name.setTextColor(Ui.attr(this, R.attr.c_text));
@@ -3007,14 +3058,13 @@ public class ChatActivity extends Activity {
         String body;
         if (fText.length() > 0) {
             body = fText;
-        } else if (!fAtts.isEmpty() && allVoice(fAtts)) {
-            body = "🎤 " + L.t("Голосовое сообщение");
-        } else if (fAtts.size() == 1 && looksCircle(fAtts.get(0))) {
-            body = "⏺ " + L.t("Видеокружок");
         } else if (fAtts.size() == 1) {
+            // Как в почте у получателя: подпись — имя файла, без типовых фраз.
             body = fileEmoji(fAtts.get(0)) + " " + fAtts.get(0).getName();
-        } else {
+        } else if (!fAtts.isEmpty()) {
             body = "📎 " + attachNames(fAtts);
+        } else {
+            body = "";
         }
         loc.body = body;
         String snip = body.replace('\n', ' ').replace('\r', ' ').replaceAll("\\s+", " ").trim();
