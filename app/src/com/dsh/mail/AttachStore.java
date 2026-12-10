@@ -156,7 +156,8 @@ public class AttachStore {
         }
         File out;
         int lv = level(c);
-        if (a.isImage() && (lv == K160 || lv == K640)) {
+        // GIF нельзя перекодировать в WebP/JPEG: анимация потеряется.
+        if (a.isImage() && !a.isGif() && (lv == K160 || lv == K640)) {
             out = compress(c, src, a, lv);
             if (out == null) out = copy(c, src, a);
         } else {

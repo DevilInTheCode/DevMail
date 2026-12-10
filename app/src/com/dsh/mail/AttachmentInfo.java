@@ -33,6 +33,27 @@ public class AttachmentInfo {
                 || n.endsWith(".heic") || n.endsWith(".heif");
     }
 
+    public boolean isGif() {
+        if (mime != null && "image/gif".equalsIgnoreCase(mime.split(";")[0].trim())) return true;
+        String n = name == null ? "" : name.toLowerCase(Locale.ROOT);
+        return n.endsWith(".gif");
+    }
+
+    /** Видеофайл, включая видеокружок. */
+    public boolean isVideo() {
+        if (mime != null && mime.toLowerCase(Locale.ROOT).startsWith("video/")) return true;
+        String n = name == null ? "" : name.toLowerCase(Locale.ROOT);
+        return n.endsWith(".mp4") || n.endsWith(".3gp") || n.endsWith(".3gpp")
+                || n.endsWith(".webm") || n.endsWith(".mkv") || n.endsWith(".mov")
+                || n.endsWith(".m4v") || n.endsWith(".avi");
+    }
+
+    /** Кружок: имя файла начинается с circle_ (так его создаёт кнопка отправки). */
+    public boolean isVideoCircle() {
+        String n = name == null ? "" : name.toLowerCase(Locale.ROOT);
+        return isVideo() && (n.startsWith("circle_") || n.contains("circle_"));
+    }
+
     public boolean isAudio() {
         if (mime != null) {
             String m = mime.toLowerCase(Locale.ROOT);
@@ -48,6 +69,8 @@ public class AttachmentInfo {
     /** Эмодзи для строки вложения: фото, музыка, голосовое или обычный файл. */
     public String emoji() {
         if (enc) return "🔒";
+        if (isGif()) return "🎞";
+        if (isVideo()) return isVideoCircle() ? "⏺" : "🎬";
         if (isImage()) return "🖼";
         if (isAudio()) return isVoice() ? "🎤" : "🔊";
         return "📎";

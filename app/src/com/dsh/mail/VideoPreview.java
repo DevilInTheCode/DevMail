@@ -1,0 +1,179 @@
+package com.dsh.mail;
+
+import android.content.Context;
+import android.graphics.Bitmap;
+import android.graphics.Outline;
+import android.graphics.drawable.GradientDrawable;
+import android.media.MediaMetadataRetriever;
+import android.os.Handler;
+import android.os.Looper;
+import android.util.LruCache;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewOutlineProvider;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
+import android.widget.TextView;
+
+import java.util.Locale;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/**
+ * Превью видео в пузыре: кадр из файла, кнопка Play, длительность.
+ * Для кружка превью обрезается овалом, для обычного видео — скруглённый прямоугольник.
+ */
+public class VideoPreview extends FrameLayout {
+
+    public interface OnOpen {
+        void onOpen(AttachmentInfo a);
+    }
+
+    private static final ExecutorService worker = Executors.newFixedThreadPool(2);
+    private static final LruCache<String, Bitmap> cache =
+            new LruCache<String, Bitmap>(8 * 1024 * 1024) {
+                @Override
+                protected int sizeOf(String key, Bitmap value) {
+                    return value == null ? 0 : value.getByteCount();
+                }
+            };
+    private static final Handler ui = new Handler(Looper.getMainLooper());
+
+    private final ImageView image;
+    private final String key;
+
+    public VideoPreview(Context c, final AttachmentInfo a, boolean circle,
+                        int width, int height, final OnOpen open) {
+        super(c);
+        key = (a.path == null ? a.name : a.path) + "@" + width;
+        setClipToOutline(true);
+        final boolean oval = circle;
+        setOutlineProvider(new ViewOutlineProvider() {
+            @Override
+            public void getOutline(View view, Outline outline) {
+                if (oval) {
+                    outline.setOval(0, 0, view.getWidth(), view.getHeight());
+                } else {
+                    outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), dp(c, 12));
+                }
+            }
+        });
+
+        GradientDrawable frame = new GradientDrawable();
+        frame.setColor(0xFF11151A);
+        if (oval) {
+            frame.setShape(GradientDrawable.OVAL);
+            frame.setStroke(dp(c, 2), 0x66FFFFFF);
+        } else {
+            frame.setCornerRadius(dp(c, 12));
+            frame.setStroke(dp(c, 1), 0x33FFFFFF);
+        }
+        setBackground(frame);
+
+        image = new ImageView(c);
+        image.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        image.setBackgroundColor(0xFF11151A);
+        addView(image, new FrameLayout.LayoutParams(
+                LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+
+        Bitmap cached = cache.get(key);
+        if (cached != null) image.setImageBitmap(cached);
+        else loadThumb(a.path);
+
+        TextView play = new TextView(c);
+        play.setText("▶");
+        play.setTextSize(24);
+        play.setTextColor(0xFFFFFFFF);
+        play.setGravity(Gravity.CENTER);
+        GradientDrawable pb = new GradientDrawable();
+        pb.setShape(GradientDrawable.OVAL);
+        pb.setColor(0xAA000000);
+        pb.setStroke(dp(c, 1), 0x99FFFFFF);
+        play.setBackground(pb);
+        FrameLayout.LayoutParams plp = new FrameLayout.LayoutParams(dp(c, 54), dp(c, 54));
+        plp.gravity = Gravity.CENTER;
+        addView(play, plp);
+
+        TextView dur = new TextView(c);
+        dur.setTextSize(10);
+        dur.setTextColor(0xFFFFFFFF);
+        dur.setPadding(dp(c, 6), dp(c, 2), dp(c, 6), dp(c, 2));
+        GradientDrawable db = new GradientDrawable();
+        db.setColor(0x99000000);
+        db.setCornerRadius(dp(c, 8));
+        dur.setBackground(db);
+        FrameLayout.LayoutParams dlp = new FrameLayout.LayoutParams(
+                LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
+        dlp.gravity = Gravity.BOTTOM | Gravity.RIGHT;
+        dlp.rightMargin = dp(c, 7);
+        dlp.bottomMargin = dp(c, 7);
+        addView(dur, dlp);
+        loadDuration(a.path, dur);
+
+        setOnClickListener(v -> {
+            if (open != null) open.onOpen(a);
+        });
+    }
+
+    private void loadThumb(final String path) {
+        if (path == null) return;
+        worker.execute(() -> {
+            Bitmap bm = null;
+            MediaMetadataRetriever r = null;
+            try {
+                r = new MediaMetadataRetriever();
+                r.setDataSource(path);
+                bm = r.getFrameAtTime(700000, MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
+                if (bm != null && Math.max(bm.getWidth(), bm.getHeight()) > 720) {
+                    float k = 720f / Math.max(bm.getWidth(), bm.getHeight());
+                    Bitmap small = Bitmap.createScaledBitmap(bm,
+                            Math.max(1, (int) (bm.getWidth() * k)),
+                            Math.max(1, (int) (bm.getHeight() * k)), true);
+                    if (small != bm) bm.recycle();
+                    bm = small;
+                }
+            } catch (Throwable ignored) {
+            } finally {
+                if (r != null) try {
+                    r.release();
+                } catch (Throwable ignored) {
+                }
+            }
+            final Bitmap out = bm;
+            if (out == null) return;
+            cache.put(key, out);
+            ui.post(() -> {
+                if (key.equals((String) image.getTag())) return;
+                image.setTag(key);
+                image.setImageBitmap(out);
+            });
+        });
+    }
+
+    private void loadDuration(final String path, final TextView view) {
+        if (path == null) return;
+        worker.execute(() -> {
+            long ms = 0;
+            MediaMetadataRetriever r = null;
+            try {
+                r = new MediaMetadataRetriever();
+                r.setDataSource(path);
+                String d = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION);
+                ms = d == null ? 0 : Long.parseLong(d);
+            } catch (Throwable ignored) {
+            } finally {
+                if (r != null) try {
+                    r.release();
+                } catch (Throwable ignored) {
+                }
+            }
+            if (ms <= 0) return;
+            final String text = String.format(Locale.US, "%d:%02d", ms / 60000, (ms / 1000) % 60);
+            ui.post(() -> view.setText(text));
+        });
+    }
+
+    private static int dp(Context c, float v) {
+        return (int) (v * c.getResources().getDisplayMetrics().density + 0.5f);
+    }
+}

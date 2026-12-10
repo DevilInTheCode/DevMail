@@ -66,13 +66,19 @@ public class ChatActivity extends Activity {
     private static final int REQ_CAMERA = 23;
     /** Камера без EXTRA_OUTPUT: некоторые прошивки не принимают наш content://. */
     private static final int REQ_CAMERA_PLAIN = 24;
-    private static final int REQ_BG = 24;
+    private static final int REQ_VIDEO = 28;
+    private static final int REQ_BG = 29;
     private static final int REQ_EXPORT = 25;
     private static final int REQ_AVATAR = 26;
     private static final int REQ_BG_EDIT = 27;
     private static final int REQ_MIC = 30;
     private static final int REQ_SCAN = 33;
     private static final int REQ_STORAGE = 34;
+    private static final int REQ_VIDEO_PERM = 35;
+
+    private static final int MODE_TEXT = 0;
+    private static final int MODE_VOICE = 1;
+    private static final int MODE_VIDEO = 2;
 
     private Db db;
     private String threadKey;
@@ -100,22 +106,42 @@ public class ChatActivity extends Activity {
     private TextView holdHint;
     private TextView sendEmoji;
     private ImageView btnSendIcon;
+    private TextView btnSendMode;
+    private int sendMode = MODE_TEXT;
+    private int pendingHoldMode = MODE_TEXT;
     private boolean holdRecording;
     private boolean sendDown;
     private boolean sendLong;
     private boolean pendingHoldPermission;
+    private VideoNoteRecorder videoRecorder;
     private final Runnable sendHoldRunnable = new Runnable() {
         @Override
         public void run() {
             if (!sendDown) return;
+            if (sendMode == MODE_TEXT) return; // простое сообщение: держим — не мешаем отпусканию
             sendLong = true;
+            if (sendMode == MODE_VIDEO) {
+                if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
+                        != PackageManager.PERMISSION_GRANTED
+                        || checkSelfPermission(Manifest.permission.CAMERA)
+                        != PackageManager.PERMISSION_GRANTED) {
+                    pendingHoldPermission = true;
+                    pendingHoldMode = MODE_VIDEO;
+                    requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO,
+                            Manifest.permission.CAMERA}, REQ_VIDEO_PERM);
+                    return;
+                }
+                beginVideoNote();
+                return;
+            }
             if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
                     != PackageManager.PERMISSION_GRANTED) {
                 pendingHoldPermission = true;
+                pendingHoldMode = MODE_VOICE;
                 requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_MIC);
                 return;
             }
-            beginHoldRecording();
+            beginVoiceHold();
         }
     };
     private AlertDialog encDialog;
@@ -316,7 +342,18 @@ public class ChatActivity extends Activity {
         btnAttach.setOnClickListener(v -> showAttachMenu());
         btnSendIcon = (ImageView) findViewById(R.id.btnSend);
         sendEmoji = (TextView) findViewById(R.id.sendEmoji);
-        btnSendIcon.setOnTouchListener((v, e) -> onSendTouch(e));
+        btnSendMode = (TextView) findViewById(R.id.btnSendMode);
+        sendMode = getSharedPreferences("ui", MODE_PRIVATE).getInt("send_mode", MODE_TEXT);
+        if (sendMode < MODE_TEXT || sendMode > MODE_VIDEO) sendMode = MODE_TEXT;
+        if (btnSendMode != null) btnSendMode.setOnClickListener(v -> cycleSendMode());
+        updateSendModeIcon();
+        // Слушатель — на контейнере: в режимах голоса/видео иконка скрыта,
+        // а эмодзи-подпись не должна перехватывать удержание.
+        if (btnSendIcon.getParent() instanceof View) {
+            ((View) btnSendIcon.getParent()).setOnTouchListener((v, e) -> onSendTouch(e));
+        } else {
+            btnSendIcon.setOnTouchListener((v, e) -> onSendTouch(e));
+        }
 
         replyBar = findViewById(R.id.replyBar);
         replyAuthor = (TextView) findViewById(R.id.replyAuthor);
@@ -960,6 +997,12 @@ public class ChatActivity extends Activity {
     protected void onStop() {
         super.onStop();
         LiveSync.release();
+        if (videoRecorder != null) {
+            videoRecorder.cancel();
+            videoRecorder = null;
+            holdRecording = false;
+            showRecordingIcon(false);
+        }
     }
 
     private void onLiveMail() {
@@ -1628,6 +1671,19 @@ public class ChatActivity extends Activity {
 
     private void openDownloaded(MailMessage msg, AttachmentInfo att) {
         if (att.path == null || !new File(att.path).exists()) return;
+        if (att.isGif()) {
+            Intent gi = new Intent(this, GifActivity.class);
+            gi.putExtra(GifActivity.EXTRA_PATH, att.path);
+            startActivity(gi);
+            return;
+        }
+        if (att.isVideo()) {
+            Intent vi = new Intent(this, VideoActivity.class);
+            vi.putExtra(VideoActivity.EXTRA_PATH, att.path);
+            vi.putExtra(VideoActivity.EXTRA_CIRCLE, att.isVideoCircle());
+            startActivity(vi);
+            return;
+        }
         if (att.isImage()) {
             // Все уже скачанные картинки этого письма — для листания свайпами.
             ArrayList<String> paths = new ArrayList<String>();
@@ -1869,6 +1925,11 @@ public class ChatActivity extends Activity {
             }
 
             @Override
+            public void onVideo() {
+                pickVideo();
+            }
+
+            @Override
             public void onFile() {
                 pickFile();
             }
@@ -1877,8 +1938,8 @@ public class ChatActivity extends Activity {
     }
 
     /**
-     * Кнопка отправки: короткий тап — отправить текст, удержание 1 секунду —
-     * запись голосового. Отпускание сразу прикрепляет запись без подтверждения.
+     * Кнопка отправки: короткий тап — отправить текст (или переключить режим,
+     * если поле пустое), удержание 1 секунду — запись голосового/видеокружка.
      */
     private boolean onSendTouch(MotionEvent e) {
         int action = e.getActionMasked();
@@ -1895,7 +1956,12 @@ public class ChatActivity extends Activity {
             if (holdRecording) {
                 finishHoldRecording();
             } else if (action == MotionEvent.ACTION_UP && !sendLong) {
-                send();
+                String text = input.getText().toString().trim();
+                if (text.length() == 0 && pendingAttach.isEmpty()) {
+                    cycleSendMode();
+                } else {
+                    send();
+                }
             }
             sendLong = false;
             return true;
@@ -1903,7 +1969,39 @@ public class ChatActivity extends Activity {
         return true;
     }
 
+    /** Переключение режима кнопки отправки: текст → голосовое → видеокружок. */
+    private void cycleSendMode() {
+        if (holdRecording || videoRecorder != null) return;
+        sendMode = (sendMode + 1) % 3;
+        getSharedPreferences("ui", MODE_PRIVATE).edit().putInt("send_mode", sendMode).apply();
+        updateSendModeIcon();
+        String label = sendMode == MODE_TEXT ? L.t("Обычное сообщение")
+                : sendMode == MODE_VOICE ? L.t("Голосовое") : L.t("Видеокружок");
+        Toast.makeText(this, label, Toast.LENGTH_SHORT).show();
+    }
+
+    private void updateSendModeIcon() {
+        if (btnSendMode != null) {
+            btnSendMode.setText(sendMode == MODE_TEXT ? "Aa"
+                    : sendMode == MODE_VOICE ? "🎤" : "🎥");
+        }
+        if (sendEmoji == null || btnSendIcon == null) return;
+        if (sendMode == MODE_TEXT) {
+            sendEmoji.setVisibility(View.GONE);
+            btnSendIcon.setVisibility(View.VISIBLE);
+        } else {
+            btnSendIcon.setVisibility(View.INVISIBLE);
+            sendEmoji.setText(sendMode == MODE_VOICE ? "🎤" : "🎥");
+            sendEmoji.setVisibility(View.VISIBLE);
+        }
+    }
+
     private void beginHoldRecording() {
+        if (sendMode == MODE_VIDEO) beginVideoNote();
+        else beginVoiceHold();
+    }
+
+    private void beginVoiceHold() {
         if (voiceRunning) return;
         vibrate();
         holdRecording = true;
@@ -1916,7 +2014,49 @@ public class ChatActivity extends Activity {
         showRecordingIcon(true);
     }
 
+    private void beginVideoNote() {
+        if (videoRecorder != null) return;
+        vibrate();
+        holdRecording = true;
+        showRecordingIcon(true);
+        VideoNoteRecorder vr = new VideoNoteRecorder(this, new VideoNoteRecorder.Listener() {
+            @Override
+            public void onStarted() {
+            }
+
+            @Override
+            public void onFinished(File file) {
+                videoRecorder = null;
+                holdRecording = false;
+                showRecordingIcon(false);
+                if (file == null || !file.exists()) return;
+                if (addPending(file)) {
+                    renderAttachList();
+                    Toast.makeText(ChatActivity.this, L.t("Видеокружок прикреплён"),
+                            Toast.LENGTH_SHORT).show();
+                } else {
+                    file.delete();
+                }
+            }
+
+            @Override
+            public void onError(String message) {
+                videoRecorder = null;
+                holdRecording = false;
+                showRecordingIcon(false);
+                Toast.makeText(ChatActivity.this, message, Toast.LENGTH_SHORT).show();
+            }
+        });
+        videoRecorder = vr;
+        vr.start();
+    }
+
     private void finishHoldRecording() {
+        if (videoRecorder != null) {
+            holdRecording = false;
+            videoRecorder.stop();
+            return;
+        }
         if (!voiceRunning) {
             hideHoldOverlay();
             return;
@@ -1952,8 +2092,17 @@ public class ChatActivity extends Activity {
     }
 
     private void showRecordingIcon(boolean on) {
-        if (sendEmoji != null) sendEmoji.setVisibility(on ? View.VISIBLE : View.GONE);
-        if (btnSendIcon != null) btnSendIcon.setVisibility(on ? View.INVISIBLE : View.VISIBLE);
+        if (on) {
+            if (sendEmoji != null) {
+                sendEmoji.setText("⏺");
+                sendEmoji.setVisibility(View.VISIBLE);
+            }
+            if (btnSendIcon != null) btnSendIcon.setVisibility(View.INVISIBLE);
+            if (btnSendMode != null) btnSendMode.setVisibility(View.INVISIBLE);
+        } else {
+            if (btnSendMode != null) btnSendMode.setVisibility(View.VISIBLE);
+            updateSendModeIcon();
+        }
     }
 
     private void showHoldOverlay() {
@@ -2167,6 +2316,12 @@ public class ChatActivity extends Activity {
             voiceFile.delete();
             voiceFile = null;
         }
+        if (videoRecorder != null) {
+            videoRecorder.cancel();
+            videoRecorder = null;
+        }
+        holdRecording = false;
+        showRecordingIcon(false);
         hideHoldOverlay();
     }
 
@@ -2208,7 +2363,7 @@ public class ChatActivity extends Activity {
             if (res.length > 0 && res[0] == PackageManager.PERMISSION_GRANTED) {
                 if (hold) {
                     if (sendDown) {
-                        beginHoldRecording();
+                        beginVoiceHold();
                     } else {
                         sendLong = false;
                         Toast.makeText(this, L.t("Удерживайте кнопку снова"),
@@ -2222,6 +2377,30 @@ public class ChatActivity extends Activity {
                 Toast.makeText(this, L.t("Нет разрешения на микрофон"),
                         Toast.LENGTH_SHORT).show();
             }
+            return;
+        }
+        if (req == REQ_VIDEO_PERM) {
+            boolean hold = pendingHoldPermission;
+            pendingHoldPermission = false;
+            boolean ok = res.length >= 2
+                    && res[0] == PackageManager.PERMISSION_GRANTED
+                    && res[1] == PackageManager.PERMISSION_GRANTED;
+            if (ok) {
+                if (hold) {
+                    if (sendDown) {
+                        beginVideoNote();
+                    } else {
+                        sendLong = false;
+                        Toast.makeText(this, L.t("Удерживайте кнопку снова"),
+                                Toast.LENGTH_SHORT).show();
+                    }
+                }
+            } else {
+                sendLong = false;
+                Toast.makeText(this, L.t("Нужны разрешения на камеру и микрофон"),
+                        Toast.LENGTH_SHORT).show();
+            }
+            return;
         }
     }
 
@@ -2285,6 +2464,19 @@ public class ChatActivity extends Activity {
             startActivityForResult(i, REQ_FILE);
         } catch (Exception e) {
             Toast.makeText(this, L.t("Не удалось открыть выбор файла"), Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    /** Видео из галереи/файлов: обычное вложение, проигрывается в VideoActivity. */
+    private void pickVideo() {
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.setType("video/*");
+        i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+        try {
+            startActivityForResult(i, REQ_VIDEO);
+        } catch (Exception e) {
+            Toast.makeText(this, L.t("Не удалось открыть выбор видео"), Toast.LENGTH_SHORT).show();
         }
     }
 
@@ -2366,14 +2558,15 @@ public class ChatActivity extends Activity {
             saveExport(uri);
             return;
         }
-        if ((req == REQ_FILE || req == REQ_GALLERY) && data != null
+        if ((req == REQ_FILE || req == REQ_GALLERY || req == REQ_VIDEO) && data != null
                 && data.getClipData() != null
                 && (data.getClipData().getItemCount() > 1 || data.getData() == null)) {
             ClipData clip = data.getClipData();
             for (int i = 0; i < clip.getItemCount(); i++) {
                 if (pendingAttach.size() >= MAX_ATTACH) break;
                 attachFromUri(clip.getItemAt(i).getUri(),
-                        req == REQ_GALLERY ? "photo.jpg" : "file");
+                        req == REQ_GALLERY ? "photo.jpg"
+                                : req == REQ_VIDEO ? "video.mp4" : "file");
             }
             return;
         }
@@ -2382,6 +2575,8 @@ public class ChatActivity extends Activity {
             attachFromUri(uri, "file");
         } else if (req == REQ_GALLERY) {
             attachFromUri(uri, "photo.jpg");
+        } else if (req == REQ_VIDEO) {
+            attachFromUri(uri, "video.mp4");
         } else if (req == REQ_BG) {
             startBgEditor(uri);
         }
@@ -2446,7 +2641,8 @@ public class ChatActivity extends Activity {
             row.setPadding(0, Ui.dp(this, 3), 0, Ui.dp(this, 3));
 
             TextView name = new TextView(this);
-            String shown = looksVoice(f) ? L.t("Голосовое сообщение") : f.getName();
+            String shown = looksVoice(f) ? L.t("Голосовое сообщение")
+                    : looksCircle(f) ? L.t("Видеокружок") : f.getName();
             name.setText(fileEmoji(f) + " " + shown + "  ·  " + attachSize(f.length()));
             name.setTextSize(13);
             name.setTextColor(Ui.attr(this, R.attr.c_text));
@@ -2504,8 +2700,14 @@ public class ChatActivity extends Activity {
         String n = f.getName().toLowerCase(Locale.ROOT);
         int dot = n.lastIndexOf('.');
         String ext = dot >= 0 ? n.substring(dot + 1) : "";
+        if ("gif".equals(ext)) return "🎞";
+        if ("mp4".equals(ext) || "3gp".equals(ext) || "3gpp".equals(ext)
+                || "webm".equals(ext) || "mkv".equals(ext) || "mov".equals(ext)
+                || "m4v".equals(ext) || "avi".equals(ext)) {
+            return looksCircle(f) ? "⏺" : "🎬";
+        }
         if ("jpg".equals(ext) || "jpeg".equals(ext) || "png".equals(ext)
-                || "webp".equals(ext) || "gif".equals(ext) || "bmp".equals(ext)
+                || "webp".equals(ext) || "bmp".equals(ext)
                 || "heic".equals(ext) || "heif".equals(ext)) return "🖼";
         if ("m4a".equals(ext) || "aac".equals(ext) || "mp3".equals(ext)
                 || "ogg".equals(ext) || "opus".equals(ext) || "amr".equals(ext)
@@ -2513,6 +2715,12 @@ public class ChatActivity extends Activity {
             return looksVoice(f) ? "🎤" : "🔊";
         }
         return "📎";
+    }
+
+    private boolean looksCircle(File f) {
+        if (f == null) return false;
+        String n = f.getName().toLowerCase(Locale.ROOT);
+        return n.startsWith("circle_") || n.contains("circle_");
     }
 
     private boolean allVoice(List<File> files) {
@@ -2808,6 +3016,8 @@ public class ChatActivity extends Activity {
             body = fText;
         } else if (!fAtts.isEmpty() && allVoice(fAtts)) {
             body = "🎤 " + L.t("Голосовое сообщение");
+        } else if (fAtts.size() == 1 && looksCircle(fAtts.get(0))) {
+            body = "⏺ " + L.t("Видеокружок");
         } else if (fAtts.size() == 1) {
             body = fileEmoji(fAtts.get(0)) + " " + fAtts.get(0).getName();
         } else {

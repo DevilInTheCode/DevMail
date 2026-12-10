@@ -587,6 +587,20 @@ public final class L {
         DICT.put("Нет доступа к медиа. Разрешите его в настройках приложения.",
                 "No media access. Allow it in the app settings.");
         DICT.put("Можно прикрепить не больше 10 файлов", "You can attach at most 10 files");
+        DICT.put("Видео", "Video");
+        DICT.put("Видеокружок", "Video note");
+        DICT.put("Обычное сообщение", "Text message");
+        DICT.put("Видеокружок прикреплён", "Video note attached");
+        DICT.put("Не удалось открыть GIF", "Could not open GIF");
+        DICT.put("Файл не найден", "File not found");
+        DICT.put("Видео не найдено", "Video not found");
+        DICT.put("Не удалось воспроизвести видео", "Could not play video");
+        DICT.put("Камера не найдена", "Camera not found");
+        DICT.put("Камера не запустилась", "Camera did not start");
+        DICT.put("Не удалось записать видео: ", "Could not record video: ");
+        DICT.put("Отпустите кнопку — кружок прикрепится", "Release the button to attach the video note");
+        DICT.put("Не удалось открыть выбор видео", "Could not open video picker");
+        DICT.put("Нужны разрешения на камеру и микрофон", "Camera and microphone permissions are required");
     }
 
     public static void init(Context c) {

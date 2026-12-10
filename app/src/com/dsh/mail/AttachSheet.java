@@ -77,6 +77,7 @@ public class AttachSheet {
         void onAttach(List<Item> items);
         void onCamera();
         void onVoice();
+        void onVideo();
         void onFile();
     }
 
@@ -214,23 +215,31 @@ public class AttachSheet {
         LinearLayout quick = new LinearLayout(a);
         quick.setOrientation(LinearLayout.HORIZONTAL);
         quick.setGravity(Gravity.CENTER_VERTICAL);
-        quick.setPadding(dp(14), dp(2), dp(14), dp(8));
+        quick.setPadding(dp(10), dp(2), dp(10), dp(8));
         column.addView(quick, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         TextView camera = chip("📷  " + L.t("Камера"), v -> {
             dismiss();
             if (listener != null) listener.onCamera();
         });
-        camera.setTextSize(15);
+        camera.setTextSize(13);
         quick.addView(camera, new LinearLayout.LayoutParams(0, dp(48), 1f));
         View spacer = new View(a);
-        quick.addView(spacer, new LinearLayout.LayoutParams(dp(10), 1));
+        quick.addView(spacer, new LinearLayout.LayoutParams(dp(6), 1));
         TextView voice = chip("🎤  " + L.t("Голосовое"), v -> {
             dismiss();
             if (listener != null) listener.onVoice();
         });
-        voice.setTextSize(15);
+        voice.setTextSize(13);
         quick.addView(voice, new LinearLayout.LayoutParams(0, dp(48), 1f));
+        View spacer2 = new View(a);
+        quick.addView(spacer2, new LinearLayout.LayoutParams(dp(6), 1));
+        TextView video = chip("🎬  " + L.t("Видео"), v -> {
+            dismiss();
+            if (listener != null) listener.onVideo();
+        });
+        video.setTextSize(13);
+        quick.addView(video, new LinearLayout.LayoutParams(0, dp(48), 1f));
 
         content = new FrameLayout(a);
         column.addView(content, new LinearLayout.LayoutParams(

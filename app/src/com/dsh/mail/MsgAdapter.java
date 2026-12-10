@@ -17,6 +17,7 @@ import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.BaseAdapter;
+import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -101,10 +102,10 @@ public class MsgAdapter extends BaseAdapter {
             return;
         }
         // Скачанные фото собираем в один коллаж над текстом (как в Telegram),
-        // остальные файлы остаются строками под текстом.
+        // GIF и видео показываем отдельными превью с кнопкой Play.
         final List<AttachmentInfo> photos = new ArrayList<AttachmentInfo>();
         for (AttachmentInfo a : list) {
-            if (a.isImage() && a.downloaded()) photos.add(a);
+            if (a.isImage() && !a.isGif() && a.downloaded()) photos.add(a);
         }
         if (!photos.isEmpty()) {
             int screen = ctx.getResources().getDisplayMetrics().widthPixels;
@@ -124,12 +125,21 @@ public class MsgAdapter extends BaseAdapter {
             });
             media.addView(pc);
             media.setVisibility(View.VISIBLE);
-        } else {
-            media.setVisibility(View.GONE);
         }
+        int screen = ctx.getResources().getDisplayMetrics().widthPixels;
+        int mediaWidth = Math.min(screen - dp(84), dp(320));
+        if (mediaWidth < dp(160)) mediaWidth = dp(160);
         box.setVisibility(View.VISIBLE);
         for (final AttachmentInfo a : list) {
             if (photos.contains(a)) continue;
+            if (a.isGif() && a.downloaded()) {
+                addGifPreview(media, box, m, a, mediaWidth);
+                continue;
+            }
+            if (a.isVideo() && a.downloaded()) {
+                addVideoPreview(media, m, a, mediaWidth);
+                continue;
+            }
             if (a.isAudio()) {
                 if (a.downloaded()) {
                     VoiceView vv = new VoiceView(ctx, a.path, a.emoji(), a.name);
@@ -145,6 +155,85 @@ public class MsgAdapter extends BaseAdapter {
             }
             addFileCard(box, m, a);
         }
+    }
+
+    /** GIF с ручным запуском: первый кадр и кнопка Play. */
+    private void addGifPreview(LinearLayout media, LinearLayout box, final MailMessage m,
+                               final AttachmentInfo a, int width) {
+        final FrameLayout wrap = new FrameLayout(ctx);
+        final GifView gif = new GifView(ctx);
+        if (!gif.setSource(a.path)) {
+            addFileCard(box, m, a);
+            return;
+        }
+        int sw = Math.max(1, gif.sourceWidth());
+        int sh = Math.max(1, gif.sourceHeight());
+        int height = Math.max(dp(120), Math.min(dp(320), width * sh / sw));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(width, height);
+        lp.topMargin = dp(4);
+        lp.bottomMargin = dp(3);
+        wrap.setLayoutParams(lp);
+        wrap.addView(gif, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        final TextView play = new TextView(ctx);
+        play.setText("▶");
+        play.setTextSize(24);
+        play.setTextColor(Color.WHITE);
+        play.setGravity(Gravity.CENTER);
+        GradientDrawable pb = new GradientDrawable();
+        pb.setShape(GradientDrawable.OVAL);
+        pb.setColor(0xAA000000);
+        pb.setStroke(dp(1), 0x99FFFFFF);
+        play.setBackground(pb);
+        FrameLayout.LayoutParams plp = new FrameLayout.LayoutParams(dp(54), dp(54));
+        plp.gravity = Gravity.CENTER;
+        wrap.addView(play, plp);
+
+        TextView badge = new TextView(ctx);
+        badge.setText("GIF");
+        badge.setTextSize(10);
+        badge.setTextColor(Color.WHITE);
+        badge.setPadding(dp(6), dp(2), dp(6), dp(2));
+        GradientDrawable gb = new GradientDrawable();
+        gb.setColor(0x99000000);
+        gb.setCornerRadius(dp(8));
+        badge.setBackground(gb);
+        FrameLayout.LayoutParams blp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        blp.gravity = Gravity.BOTTOM | Gravity.LEFT;
+        blp.leftMargin = dp(7);
+        blp.bottomMargin = dp(7);
+        wrap.addView(badge, blp);
+
+        wrap.setOnClickListener(x -> {
+            if (gif.isPlaying()) {
+                gif.pause();
+                play.setVisibility(View.VISIBLE);
+            } else {
+                gif.play();
+                play.setVisibility(View.GONE);
+            }
+        });
+        media.addView(wrap);
+        media.setVisibility(View.VISIBLE);
+    }
+
+    /** Видео: кадр, кнопка Play и длительность; сам плеер открывается по тапу. */
+    private void addVideoPreview(LinearLayout media, final MailMessage m,
+                                 final AttachmentInfo a, int width) {
+        boolean circle = a.isVideoCircle();
+        int w = circle ? Math.min(dp(210), width) : width;
+        int h = circle ? w : Math.max(dp(150), Math.min(dp(300), w * 9 / 16));
+        VideoPreview vp = new VideoPreview(ctx, a, circle, w, h, aa -> {
+            if (onAttach != null) onAttach.onAttach(m, aa);
+        });
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(w, h);
+        lp.topMargin = dp(4);
+        lp.bottomMargin = dp(3);
+        vp.setLayoutParams(lp);
+        media.addView(vp);
+        media.setVisibility(View.VISIBLE);
     }
 
     /** Карточка файла: иконка типа, имя, размер и действие — вместо простой строки. */
@@ -225,7 +314,7 @@ public class MsgAdapter extends BaseAdapter {
         card.addView(action);
 
         card.setOnClickListener(x -> {
-            if (a.isImage() || (a.isAudio() && !a.downloaded())) {
+            if (a.isImage() || ((a.isAudio() || a.isVideo()) && !a.downloaded())) {
                 if (onAttach != null) onAttach.onAttach(m, a);
             } else if (onFile != null) {
                 onFile.onFile(m, a);
@@ -237,6 +326,8 @@ public class MsgAdapter extends BaseAdapter {
     }
 
     private String fileIcon(AttachmentInfo a) {
+        if (a.isGif()) return "🎞";
+        if (a.isVideo()) return "🎬";
         if (a.isImage()) return "🖼";
         if (a.isAudio()) return "🎵";
         String n = a.name == null ? "" : a.name.toLowerCase(java.util.Locale.ROOT);
@@ -250,6 +341,8 @@ public class MsgAdapter extends BaseAdapter {
     }
 
     private int fileColor(AttachmentInfo a) {
+        if (a.isGif()) return 0xFFB45CE0;
+        if (a.isVideo()) return 0xFF7A5AF8;
         if (a.isImage()) return 0xFF2B92F6;
         if (a.isAudio()) return 0xFFF58E36;
         String n = a.name == null ? "" : a.name.toLowerCase(java.util.Locale.ROOT);
