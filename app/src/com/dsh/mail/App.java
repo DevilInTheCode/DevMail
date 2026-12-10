@@ -2,6 +2,7 @@ package com.dsh.mail;
 
 import android.app.Application;
 import android.content.Context;
+import android.content.pm.PackageInfo;
 
 import java.io.File;
 import java.io.FileInputStream;
@@ -17,12 +18,14 @@ import java.util.Date;
  */
 public class App extends Application {
 
+    private static Context appContext;
     private static final String CRASH_FILE = "last_crash.txt";
     private static final String CRASH_SEEN = "last_crash_seen.txt";
 
     @Override
     public void onCreate() {
         super.onCreate();
+        appContext = this;
         L.init(this);
         installHandler();
     }
@@ -65,7 +68,16 @@ public class App extends Application {
     }
 
     public static String version() {
-        return "65/5.3";
+        Context c = appContext;
+        if (c != null) {
+            try {
+                PackageInfo pi = c.getPackageManager()
+                        .getPackageInfo(c.getPackageName(), 0);
+                if (pi != null) return pi.versionCode + "/" + pi.versionName;
+            } catch (Throwable ignored) {
+            }
+        }
+        return "79/6.2";
     }
 
     /** Отчёт о прошлом падении, если он ещё не показан. */
