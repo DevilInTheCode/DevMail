@@ -30,7 +30,7 @@ import java.util.Locale;
 
 /**
  * Запись короткого видеокружка через камеру и MediaRecorder.
- * Пишем низкий битрейт и ограничиваем длительность, чтобы файл был лёгким.
+ * Пишем в 480p с нормальным битрейтом: круг остаётся лёгким, но чётким.
  */
 public class VideoNoteRecorder implements SurfaceHolder.Callback {
 
