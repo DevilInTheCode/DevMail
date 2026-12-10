@@ -590,6 +590,12 @@ public class MsgAdapter extends BaseAdapter {
         return rows.get(position).type != T_DATE;
     }
 
+    private boolean sameSide(int position, boolean out) {
+        if (position < 0 || position >= rows.size()) return false;
+        Row r = rows.get(position);
+        return r.type == (out ? T_OUT : T_IN);
+    }
+
     @Override
     public View getView(int position, View convert, ViewGroup parent) {
         Row r = rows.get(position);
@@ -626,18 +632,15 @@ public class MsgAdapter extends BaseAdapter {
             bubbleBg = m.enc ? (unread ? R.drawable.bubble_in_unread_enc : R.drawable.bubble_in_enc)
                     : (unread ? R.drawable.bubble_in_unread : R.drawable.bubble_in);
         }
-        // Тонкая цветная полоса у левого края пузыря: входящие — синие,
-        // исходящие — акцентным цветом темы. Её видно, не читая текст.
         View bubbleView = v.findViewById(R.id.bubble);
-        float radius = dp(18);
-        float small = dp(6);
-        float[] radii = out
-                ? new float[]{radius, radius, small, small, small, small, radius, radius}
-                : new float[]{small, small, radius, radius, radius, radius, radius, radius};
-        int barColor = out ? Ui.attr(ctx, R.attr.c_accent) : 0xFF4C8DFF;
-        bubbleView.setBackground(new BubbleBarDrawable(
-                ctx.getResources().getDrawable(bubbleBg, ctx.getTheme()),
-                barColor, dp(3), radii));
+        bubbleView.setBackground(ctx.getResources().getDrawable(bubbleBg, ctx.getTheme()));
+        // Полоса идёт по краю экрана и объединяет соседние пузыри одного автора.
+        // У входящих она слева, у моих — справа; дата/разделитель разрывают группу.
+        boolean prevSame = sameSide(position - 1, out);
+        boolean nextSame = sameSide(position + 1, out);
+        int railColor = out ? Ui.attr(ctx, R.attr.c_accent) : 0xFF4C8DFF;
+        v.setBackground(new GroupRailDrawable(railColor, out, dp(3),
+                !prevSame, !nextSame));
         View quoteBox = v.findViewById(R.id.quoteBox);
         if (m.quoteText != null && m.quoteText.trim().length() > 0) {
             quoteBox.setVisibility(View.VISIBLE);

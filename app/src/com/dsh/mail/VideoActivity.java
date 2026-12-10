@@ -2,6 +2,7 @@ package com.dsh.mail;
 
 import android.app.Activity;
 import android.content.Intent;
+import android.content.res.Configuration;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Matrix;
@@ -137,6 +138,10 @@ public class VideoActivity extends Activity {
             }
         });
         root.addView(texture);
+        // После поворота/смены размера окна пересчитываем вписывание в экран.
+        texture.addOnLayoutChangeListener((v, left, top, right, bottom,
+                                           oldLeft, oldTop, oldRight, oldBottom) ->
+                applyTransform());
 
         loading = new TextView(this);
         loading.setText(L.t("Загрузка…"));
@@ -340,6 +345,7 @@ public class VideoActivity extends Activity {
         videoW = 0;
         videoH = 0;
         releasePlayer();
+        texture.setTransform(new Matrix());
         texture.setAlpha(0f);
         texture.setVisibility(View.VISIBLE);
         playPause.setVisibility(View.GONE);
@@ -388,17 +394,27 @@ public class VideoActivity extends Activity {
                 if (player != m) return;
                 videoW = w;
                 videoH = h;
-                applyTransform();
+                texture.post(VideoActivity.this::applyTransform);
             });
             mp.setOnPreparedListener(m -> {
                 if (player != m) return;
                 prepared = true;
                 completed = false;
+                // На некоторых прошивках onVideoSizeChanged приходит позже
+                // onPrepared — берём размеры прямо у плеера и пересчитываем кадр.
+                int vw = m.getVideoWidth();
+                int vh = m.getVideoHeight();
+                if (vw > 0 && vh > 0) {
+                    videoW = vw;
+                    videoH = vh;
+                }
+                texture.post(VideoActivity.this::applyTransform);
                 int dur = Math.max(1, m.getDuration());
                 seek.setMax(dur);
                 seek.setEnabled(true);
                 seek.setProgress(0);
                 loading.setVisibility(View.GONE);
+                applyTransform();
                 texture.setAlpha(1f);
                 m.start();
                 playPause.setImageResource(R.drawable.ic_pause);
@@ -488,7 +504,10 @@ public class VideoActivity extends Activity {
         int vh = texture.getHeight();
         if (vw <= 0 || vh <= 0) return;
         // Как у фото: вписываем ролик целиком, без обрезки по краям.
+        // Размеры берём у текущего TextureView, поэтому поворот экрана
+        // автоматически учитывается: landscape и portrait вписываются отдельно.
         float scale = Math.min(vw / (float) videoW, vh / (float) videoH);
+        if (!(scale > 0f) || Float.isInfinite(scale) || Float.isNaN(scale)) return;
         Matrix m = new Matrix();
         m.setScale(scale, scale);
         m.postTranslate((vw - videoW * scale) / 2f, (vh - videoH * scale) / 2f);
@@ -572,6 +591,14 @@ public class VideoActivity extends Activity {
             centerPlay.setVisibility(View.VISIBLE);
         }
         ui.removeCallbacks(tick);
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        // Экран повернули: размер TextureView ещё может быть старым,
+        // поэтому пересчитываем после раскладки.
+        if (texture != null) texture.post(this::applyTransform);
     }
 
     @Override
