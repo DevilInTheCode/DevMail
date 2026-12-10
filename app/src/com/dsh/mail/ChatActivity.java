@@ -232,6 +232,10 @@ public class ChatActivity extends Activity {
         adapter = new MsgAdapter(this);
         adapter.setOnAttach((mm, aa) -> onAttachmentTap(mm, aa));
         adapter.setOnFile((mm, aa) -> showFileActions(mm, aa));
+        adapter.setOnLongPress(mm -> {
+            if (swipe != null && swipe.isActive()) return;
+            showActions(mm);
+        });
         list.setAdapter(adapter);
         swipe = new ListSwipe(list, true, row -> row, (pos, dir) -> {
             MailMessage m = adapter.messageAt(pos);
@@ -318,14 +322,6 @@ public class ChatActivity extends Activity {
         replyAuthor = (TextView) findViewById(R.id.replyAuthor);
         replyText = (TextView) findViewById(R.id.replyText);
         findViewById(R.id.btnCancelReply).setOnClickListener(v -> clearReply());
-
-        list.setOnItemLongClickListener((p, v, pos, id) -> {
-            if (swipe != null && swipe.isActive()) return true;
-            MailMessage m = adapter.messageAt(pos);
-            if (m == null) return false;
-            showActions(m);
-            return true;
-        });
 
         String draft = drafts().getString(threadKey, "");
         if (draft.length() > 0) input.setText(draft);

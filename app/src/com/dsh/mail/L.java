@@ -77,6 +77,9 @@ public final class L {
         DICT.put("Нет приложения для сохранения файла", "No app to save the file");
         DICT.put("Нечего искать", "Nothing to search");
         DICT.put("Входящие", "Inbox");
+        DICT.put("Все", "All");
+        DICT.put("Другое", "Other");
+        DICT.put("Папка", "Folder");
         DICT.put("Ничего не найдено", "Nothing found");
         DICT.put("Попробуйте другой запрос.", "Try another query.");
         DICT.put("аккаунт не найден", "account not found");

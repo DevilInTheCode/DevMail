@@ -50,10 +50,16 @@ public class MsgAdapter extends BaseAdapter {
         void onFile(MailMessage m, AttachmentInfo a);
     }
 
+    /** Долгое нажатие в любом месте пузыря (не только по тексту). */
+    public interface OnLongPress {
+        void onLongPress(MailMessage m);
+    }
+
     private final Context ctx;
     private final List<Row> rows = new ArrayList<Row>();
     private OnAttach onAttach;
     private OnFile onFile;
+    private OnLongPress onLongPress;
     private Map<Long, List<AttachmentInfo>> atts = new HashMap<Long, List<AttachmentInfo>>();
     private long highlightId;
     /** id, до которого всё прочитано: более новые входящие подсвечиваются. */
@@ -71,6 +77,10 @@ public class MsgAdapter extends BaseAdapter {
 
     public void setOnFile(OnFile l) {
         onFile = l;
+    }
+
+    public void setOnLongPress(OnLongPress l) {
+        onLongPress = l;
     }
 
     private int dp(float v) {
@@ -510,6 +520,19 @@ public class MsgAdapter extends BaseAdapter {
                 ? R.drawable.hl_bg : 0);
         body.setMovementMethod(body.getMovementMethod() != null ? body.getMovementMethod()
                 : (text instanceof Spanned ? LinkMovementMethod.getInstance() : null));
+        // Долгое нажатие вешаем на весь пузырь, а не только на TextView:
+        // иначе поля вокруг текста и область вложений не открывали меню.
+        View.OnLongClickListener press = x -> {
+            if (onLongPress != null) {
+                onLongPress.onLongPress(m);
+                return true;
+            }
+            return false;
+        };
+        v.setOnLongClickListener(press);
+        View bubble = v.findViewById(R.id.bubble);
+        if (bubble != null) bubble.setOnLongClickListener(press);
+        body.setOnLongClickListener(press);
         bindAttachments(v, m);
         TextView meta = (TextView) v.findViewById(R.id.meta);
         meta.setText(Ui.timeShort(m.date));

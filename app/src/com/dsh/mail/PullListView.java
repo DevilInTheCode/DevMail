@@ -68,7 +68,9 @@ public class PullListView extends ListView {
             case MotionEvent.ACTION_DOWN:
                 downX = e.getX();
                 downY = e.getY();
-                armed = !refreshing && atTop();
+                // Новый жест разрешён и во время идущей синхронизации: повторный
+                // свайп вниз должен поставить ещё одно обновление в очередь.
+                armed = atTop();
                 pulling = false;
                 autoReleased = false;
                 break;
@@ -77,7 +79,7 @@ public class PullListView extends ListView {
                 // показалась строка «Обновление…»): не даём пальцу снова тащить
                 // список и не отдаём жест строкам.
                 if (autoReleased) return true;
-                if (refreshing || !armed) break;
+                if (!armed) break;
                 float dx = e.getX() - downX;
                 float dy = e.getY() - downY;
                 boolean vertical = dy > Math.abs(dx) * 1.5f;
@@ -139,7 +141,6 @@ public class PullListView extends ListView {
 
     /** Автоматический запуск обновления, как только проявилась подпись. */
     private void startRefresh() {
-        if (refreshing) return;
         refreshing = true;
         autoReleased = true;
         pulling = false;
