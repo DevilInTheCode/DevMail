@@ -23,9 +23,13 @@ public class ListSwipe implements View.OnTouchListener {
         void onSwipe(int position, int dir);
     }
 
-    /** Показать/скрыть подложку свайпа: при прозрачных плитках её нельзя держать открытой. */
+    /**
+     * Прогресс свайпа: dir +1 — вправо, -1 — влево, 0 — направление ещё не
+     * определено; progress 0…1. Позволяет плавно показывать только активную
+     * кнопку, а не обе сразу.
+     */
     public interface Reveal {
-        void onDrag(View row, boolean dragging);
+        void onDrag(View row, boolean dragging, int dir, float progress);
     }
 
     private final ListView list;
@@ -117,7 +121,7 @@ public class ListSwipe implements View.OnTouchListener {
                     if (target == null) return false;
                     moving = target;
                     movingRow = row;
-                    if (reveal != null) reveal.onDrag(row, true);
+                    if (reveal != null) reveal.onDrag(row, true, 0, 0f);
                     pos = p;
                     active = true;
                     startX = e.getX();
@@ -129,6 +133,11 @@ public class ListSwipe implements View.OnTouchListener {
                 dx = Math.max(-maxShift, Math.min(maxShift, dx));
                 shift = (int) dx;
                 moving.setTranslationX(shift);
+                if (reveal != null && movingRow != null) {
+                    int dir = shift == 0 ? 0 : (shift > 0 ? 1 : -1);
+                    float progress = Math.min(1f, Math.abs(shift) / (float) maxShift);
+                    reveal.onDrag(movingRow, true, dir, progress);
+                }
                 return true;
             }
             case MotionEvent.ACTION_UP:
@@ -155,7 +164,7 @@ public class ListSwipe implements View.OnTouchListener {
                 int dir = shift > 0 ? 1 : -1;
                 int p = pos;
                 moving = null;
-                if (reveal != null && movingRow != null) reveal.onDrag(movingRow, false);
+                if (reveal != null && movingRow != null) reveal.onDrag(movingRow, false, dir, 0f);
                 movingRow = null;
                 pos = -1;
                 shift = 0;

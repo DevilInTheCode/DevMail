@@ -234,6 +234,16 @@ public class ChatAdapter extends BaseAdapter {
         content.setAlpha(1f);
         View swipeLayer = v.findViewById(R.id.swipeLayer);
         if (swipeLayer != null) swipeLayer.setVisibility(View.INVISIBLE);
+        View swipeRead = v.findViewById(R.id.swipeRead);
+        if (swipeRead != null) {
+            swipeRead.setVisibility(View.VISIBLE);
+            swipeRead.setAlpha(0f);
+        }
+        View swipeDelete = v.findViewById(R.id.swipeDelete);
+        if (swipeDelete != null) {
+            swipeDelete.setVisibility(View.VISIBLE);
+            swipeDelete.setAlpha(0f);
+        }
         boolean sel = selected.contains(it.threadKey);
         if (rowAlpha < 0.999f) {
             // Прозрачность задаём собственным фоном (RippleDrawable не гарантирует

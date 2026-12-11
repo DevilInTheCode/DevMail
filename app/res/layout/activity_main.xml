@@ -225,6 +225,18 @@
                     android:textSize="15sp"
                     android:textColor="?attr/c_text" />
 
+                <TextView
+                    android:id="@+id/btnCacheQuota"
+                    style="@style/Card"
+                    android:textSize="14sp"
+                    android:textColor="?attr/c_text" />
+
+                <TextView
+                    android:id="@+id/btnCacheAge"
+                    style="@style/Card"
+                    android:textSize="14sp"
+                    android:textColor="?attr/c_text" />
+
                 <TextView style="@style/Section" android:text="ВИДЕОКРУЖКИ" />
 
                 <TextView

@@ -1,7 +1,9 @@
 package com.dsh.mail;
 
 import android.app.Activity;
+import android.Manifest;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
@@ -47,6 +49,8 @@ public class VideoActivity extends Activity {
     public static final String EXTRA_PATHS = "paths";
     public static final String EXTRA_NAMES = "names";
     public static final String EXTRA_INDEX = "index";
+    public static final String EXTRA_PEER = "peer";
+    private static final int REQ_STORAGE = 36;
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final ArrayList<String> paths = new ArrayList<String>();
@@ -62,6 +66,9 @@ public class VideoActivity extends Activity {
     private TextView name;
     private TextView counter;
     private TextView loading;
+    private View saveBtn;
+    private String peerEmail = "";
+    private Runnable pendingStorageAction;
     private GestureDetector gestures;
 
     private int position;
@@ -101,6 +108,8 @@ public class VideoActivity extends Activity {
         }
         position = getIntent().getIntExtra(EXTRA_INDEX, 0);
         if (position < 0 || position >= paths.size()) position = 0;
+        peerEmail = getIntent().getStringExtra(EXTRA_PEER);
+        if (peerEmail == null) peerEmail = "";
         if (paths.isEmpty()) {
             Toast.makeText(this, L.t("Видео не найдено"), Toast.LENGTH_SHORT).show();
             finish();
@@ -175,6 +184,22 @@ public class VideoActivity extends Activity {
         close.setBackgroundResource(R.drawable.chip_bg);
         close.setOnClickListener(v -> finish());
         root.addView(close);
+
+        TextView save = new TextView(this);
+        FrameLayout.LayoutParams dlp = new FrameLayout.LayoutParams(dp(44), dp(44));
+        dlp.gravity = Gravity.TOP | Gravity.RIGHT;
+        dlp.rightMargin = dp(64);
+        dlp.topMargin = top;
+        save.setLayoutParams(dlp);
+        save.setText("⤓");
+        save.setTextSize(20);
+        save.setTextColor(Color.WHITE);
+        save.setGravity(Gravity.CENTER);
+        save.setBackgroundResource(R.drawable.chip_bg);
+        save.setContentDescription(L.t("Сохранить на диск"));
+        save.setOnClickListener(v -> saveCurrent());
+        root.addView(save);
+        saveBtn = save;
 
         TextView share = new TextView(this);
         FrameLayout.LayoutParams slp = new FrameLayout.LayoutParams(dp(44), dp(44));
@@ -525,6 +550,62 @@ public class VideoActivity extends Activity {
         texture.setLayoutParams(new FrameLayout.LayoutParams(tw, th, Gravity.CENTER));
         // Сбрасываем старую матрицу: размер уже точный, растягивать нечего.
         texture.setTransform(new Matrix());
+    }
+
+    private void saveCurrent() {
+        String path = pathAt(position);
+        if (path == null) return;
+        final File f = new File(path);
+        if (!f.isFile()) {
+            Toast.makeText(this, L.t("Файл не найден"), Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final String display = names.size() > position ? names.get(position) : f.getName();
+        ensureStorage(() -> new Thread(() -> {
+            String saved = null;
+            String err = null;
+            try {
+                saved = DownloadSaver.save(VideoActivity.this, peerEmail, f, display);
+            } catch (Exception e) {
+                err = e.getMessage();
+            }
+            final String ok = saved;
+            final String bad = err;
+            runOnUiThread(() -> {
+                if (ok != null) {
+                    Toast.makeText(this, L.t("Сохранено в ") + ok, Toast.LENGTH_LONG).show();
+                } else {
+                    Toast.makeText(this, L.t("Не удалось сохранить: ")
+                            + (bad == null ? "" : bad), Toast.LENGTH_LONG).show();
+                }
+            });
+        }).start());
+    }
+
+    /** Разрешение на запись в общую память нужно только на Android 8–9. */
+    private void ensureStorage(final Runnable action) {
+        if (!DownloadSaver.needsStoragePermission()
+                || checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                        == PackageManager.PERMISSION_GRANTED) {
+            action.run();
+            return;
+        }
+        pendingStorageAction = action;
+        requestPermissions(new String[]{Manifest.permission.WRITE_EXTERNAL_STORAGE}, REQ_STORAGE);
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int req, String[] perms, int[] res) {
+        super.onRequestPermissionsResult(req, perms, res);
+        if (req != REQ_STORAGE) return;
+        Runnable action = pendingStorageAction;
+        pendingStorageAction = null;
+        if (res.length > 0 && res[0] == PackageManager.PERMISSION_GRANTED) {
+            if (action != null) action.run();
+        } else {
+            Toast.makeText(this, L.t("Нет разрешения на запись в память"),
+                    Toast.LENGTH_SHORT).show();
+        }
     }
 
     private void shareCurrent() {

@@ -1721,6 +1721,7 @@ public class ChatActivity extends Activity {
             i.putStringArrayListExtra(PhotoActivity.EXTRA_PATHS, paths);
             i.putStringArrayListExtra(PhotoActivity.EXTRA_NAMES, names);
             i.putExtra(PhotoActivity.EXTRA_INDEX, index);
+            i.putExtra(PhotoActivity.EXTRA_PEER, peerEmail);
             try {
                 startActivity(i);
             } catch (Exception e) {
@@ -1762,6 +1763,7 @@ public class ChatActivity extends Activity {
         i.putStringArrayListExtra(VideoActivity.EXTRA_PATHS, paths);
         i.putStringArrayListExtra(VideoActivity.EXTRA_NAMES, names);
         i.putExtra(VideoActivity.EXTRA_INDEX, index);
+        i.putExtra(VideoActivity.EXTRA_PEER, peerEmail);
         try {
             startActivity(i);
         } catch (Exception e) {

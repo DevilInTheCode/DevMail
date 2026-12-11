@@ -157,6 +157,14 @@ public final class L {
         DICT.put("Обслуживание", "Maintenance");
         DICT.put("ЖУРНАЛ", "JOURNAL");
         DICT.put("ПАМЯТЬ", "MEMORY");
+        DICT.put("Максимальный размер кеша", "Maximum cache size");
+        DICT.put("Срок хранения файлов", "File retention");
+        DICT.put("Без ограничений", "Unlimited");
+        DICT.put("ГБ", "GB");
+        DICT.put("1 день", "1 day");
+        DICT.put("1 неделя", "1 week");
+        DICT.put("1 месяц", "1 month");
+        DICT.put("Сохранить на диск", "Save to disk");
         DICT.put("ТЕМА", "THEME");
         DICT.put("ЯЗЫК", "LANGUAGE");
         DICT.put("ПОЧТА", "MAIL");

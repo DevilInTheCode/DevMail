@@ -12,6 +12,9 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 
@@ -32,6 +35,8 @@ public class AttachStore {
 
     private static final long KB = 1024L;
     private static final long MB = 1024L * 1024L;
+    private static final long GB = 1024L * MB;
+    private static final long RECENT_MS = 5L * 60L * 1000L;
     private static LruCache<String, Bitmap> cache;
 
     private static SharedPreferences prefs(Context c) {
@@ -55,6 +60,45 @@ public class AttachStore {
                 L.t("До 640 КБ, изображения среднего качества"),
                 L.t("До 5 МБ"),
                 L.t("До 25 МБ")};
+    }
+
+    /** Квота кеша в гигабайтах; 0 — без ограничений. */
+    public static int quotaGb(Context c) {
+        int v = prefs(c).getInt("cache_quota_gb", 0);
+        return v < 0 || v > 200 ? 0 : v;
+    }
+
+    public static void setQuotaGb(Context c, int gb) {
+        prefs(c).edit().putInt("cache_quota_gb", Math.max(0, gb)).apply();
+        clearCache();
+    }
+
+    /** Срок хранения файлов в днях; 0 — без ограничений. */
+    public static int keepDays(Context c) {
+        int v = prefs(c).getInt("cache_keep_days", 0);
+        return v == 1 || v == 7 || v == 30 ? v : 0;
+    }
+
+    public static void setKeepDays(Context c, int days) {
+        prefs(c).edit().putInt("cache_keep_days",
+                days == 1 || days == 7 || days == 30 ? days : 0).apply();
+        clearCache();
+    }
+
+    /** Человеческая подпись квоты. */
+    public static String quotaLabel(Context c) {
+        int gb = quotaGb(c);
+        return gb <= 0 ? L.t("Без ограничений") : gb + " " + L.t("ГБ");
+    }
+
+    /** Человеческая подпись срока хранения. */
+    public static String keepLabel(Context c) {
+        switch (keepDays(c)) {
+            case 1: return L.t("1 день");
+            case 7: return L.t("1 неделя");
+            case 30: return L.t("1 месяц");
+            default: return L.t("Без ограничений");
+        }
     }
 
     public static long limitBytes(int lv) {
@@ -470,6 +514,90 @@ public class AttachStore {
         clearCache();
         if (db != null) db.clearAttachments();
         return freed;
+    }
+
+    /**
+     * Политика кеша: удаляет файлы старше выбранного срока и самые старые
+     * файлы сверх квоты. Свежие файлы (последние 5 минут) не трогаем, чтобы
+     * не выдернуть открытую картинку или текущую загрузку.
+     *
+     * @return сколько байт освобождено
+     */
+    public static long enforceCachePolicy(Context c, Db db) {
+        int gb = quotaGb(c);
+        int days = keepDays(c);
+        if (gb <= 0 && days <= 0) return 0;
+
+        long now = System.currentTimeMillis();
+        long max = gb > 0 ? gb * GB : Long.MAX_VALUE;
+        long cutoff = days > 0 ? now - days * 24L * 60L * 60L * 1000L : 0L;
+        File attDir = dir(c);
+        List<File> files = new ArrayList<File>();
+        collectFiles(attDir, files);
+        collectFiles(new File(c.getFilesDir(), "out"), files);
+        collectFiles(c.getCacheDir(), files);
+
+        long freed = 0;
+        List<String> gone = new ArrayList<String>();
+        for (File f : files) {
+            if (!f.isFile() || f.lastModified() > now - RECENT_MS) continue;
+            if (cutoff > 0 && f.lastModified() < cutoff) {
+                long len = f.length();
+                if (f.delete()) {
+                    freed += len;
+                    remember(gone, attDir, f);
+                }
+            }
+        }
+
+        long total = 0;
+        for (File f : files) {
+            if (f.isFile()) total += f.length();
+        }
+        if (total > max) {
+            Collections.sort(files, new Comparator<File>() {
+                @Override
+                public int compare(File a, File b) {
+                    return Long.compare(a.lastModified(), b.lastModified());
+                }
+            });
+            for (File f : files) {
+                if (total <= max) break;
+                if (!f.isFile() || f.lastModified() > now - RECENT_MS) continue;
+                long len = f.length();
+                if (f.delete()) {
+                    total -= len;
+                    freed += len;
+                    remember(gone, attDir, f);
+                }
+            }
+        }
+
+        if (freed > 0) {
+            clearCache();
+            if (db != null && !gone.isEmpty()) db.forgetAttachments(gone);
+        }
+        return freed;
+    }
+
+    private static void collectFiles(File f, List<File> out) {
+        if (f == null || !f.exists()) return;
+        if (f.isFile()) {
+            out.add(f);
+            return;
+        }
+        File[] kids = f.listFiles();
+        if (kids == null) return;
+        for (File k : kids) collectFiles(k, out);
+    }
+
+    private static void remember(List<String> gone, File attDir, File f) {
+        try {
+            String dir = attDir.getAbsolutePath();
+            String path = f.getAbsolutePath();
+            if (path.startsWith(dir + File.separator)) gone.add(path);
+        } catch (Throwable ignored) {
+        }
     }
 
     public static void deleteThread(Db db, String threadKey) {

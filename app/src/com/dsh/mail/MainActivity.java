@@ -176,11 +176,23 @@ public class MainActivity extends Activity {
                         confirmDeleteChat(it);
                     }
                 });
-        swipe.setReveal((row, dragging) -> {
+        swipe.setReveal((row, dragging, dir, progress) -> {
             final View layer = row.findViewById(R.id.swipeLayer);
             if (layer == null) return;
+            View read = row.findViewById(R.id.swipeRead);
+            View delete = row.findViewById(R.id.swipeDelete);
             if (dragging) {
                 layer.setVisibility(View.VISIBLE);
+                if (read != null) {
+                    boolean on = dir > 0;
+                    read.setVisibility(on ? View.VISIBLE : View.INVISIBLE);
+                    read.setAlpha(on ? progress : 0f);
+                }
+                if (delete != null) {
+                    boolean on = dir < 0;
+                    delete.setVisibility(on ? View.VISIBLE : View.INVISIBLE);
+                    delete.setAlpha(on ? progress : 0f);
+                }
             } else {
                 layer.postDelayed(new Runnable() {
                     @Override
@@ -232,6 +244,8 @@ public class MainActivity extends Activity {
         findViewById(R.id.btnAccounts).setOnClickListener(v ->
                 startActivity(new Intent(this, AccountsActivity.class)));
         findViewById(R.id.btnClearCache).setOnClickListener(v -> confirmClearCache());
+        findViewById(R.id.btnCacheQuota).setOnClickListener(v -> showCacheQuotaDialog());
+        findViewById(R.id.btnCacheAge).setOnClickListener(v -> showCacheAgeDialog());
         findViewById(R.id.btnCircleCamera).setOnClickListener(v -> showCircleCameraDialog());
         findViewById(R.id.btnCircleQuality).setOnClickListener(v -> showCircleQualityDialog());
 
@@ -302,6 +316,7 @@ public class MainActivity extends Activity {
         applyDeleteSent();
         applyCircleCamera();
         applyCircleQuality();
+        applyCacheSettings();
         applyJournal();
         reportMigration();
         setupVersion();
@@ -351,6 +366,7 @@ public class MainActivity extends Activity {
         LiveSync.poke();
         reload();
         maybeSync();
+        cleanupCache(false);
         showCrashReport();
     }
 
@@ -657,6 +673,80 @@ public class MainActivity extends Activity {
                 TextView t = (TextView) findViewById(R.id.btnClearCache);
                 if (t != null && sz > 0) {
                     t.setText(L.t("Очистить кеш вложений") + " · " + Ui.size(sz));
+                }
+            });
+        }).start();
+    }
+
+    /** Квота кеша и срок хранения: подписи и диалоги. */
+    private void applyCacheSettings() {
+        TextView quota = (TextView) findViewById(R.id.btnCacheQuota);
+        if (quota != null) {
+            quota.setText(L.t("Максимальный размер кеша") + ": "
+                    + AttachStore.quotaLabel(this));
+            quota.setOnClickListener(v -> showCacheQuotaDialog());
+        }
+        TextView age = (TextView) findViewById(R.id.btnCacheAge);
+        if (age != null) {
+            age.setText(L.t("Срок хранения файлов") + ": "
+                    + AttachStore.keepLabel(this));
+            age.setOnClickListener(v -> showCacheAgeDialog());
+        }
+    }
+
+    private void showCacheQuotaDialog() {
+        final int[] values = {1, 2, 5, 10, 20, 50, 0};
+        String[] labels = new String[values.length];
+        int checked = values.length - 1;
+        int cur = AttachStore.quotaGb(this);
+        for (int i = 0; i < values.length; i++) {
+            labels[i] = values[i] == 0 ? L.t("Без ограничений")
+                    : values[i] + " " + L.t("ГБ");
+            if (values[i] == cur) checked = i;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle(L.t("Максимальный размер кеша"))
+                .setSingleChoiceItems(labels, checked, (d, which) -> {
+                    AttachStore.setQuotaGb(this, values[which]);
+                    applyCacheSettings();
+                    d.dismiss();
+                    cleanupCache(true);
+                })
+                .setNegativeButton(L.t("Отмена"), null)
+                .show();
+    }
+
+    private void showCacheAgeDialog() {
+        final int[] values = {1, 7, 30, 0};
+        String[] labels = {
+                L.t("1 день"), L.t("1 неделя"), L.t("1 месяц"), L.t("Без ограничений")};
+        int checked = values.length - 1;
+        int cur = AttachStore.keepDays(this);
+        for (int i = 0; i < values.length; i++) {
+            if (values[i] == cur) checked = i;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle(L.t("Срок хранения файлов"))
+                .setSingleChoiceItems(labels, checked, (d, which) -> {
+                    AttachStore.setKeepDays(this, values[which]);
+                    applyCacheSettings();
+                    d.dismiss();
+                    cleanupCache(true);
+                })
+                .setNegativeButton(L.t("Отмена"), null)
+                .show();
+    }
+
+    /** Чистим кеш по выбранной политике, не блокируя список чатов. */
+    private void cleanupCache(final boolean report) {
+        new Thread(() -> {
+            final long freed = AttachStore.enforceCachePolicy(MainActivity.this, db);
+            runOnUiThread(() -> {
+                if (isFinishing()) return;
+                refreshCacheLabel();
+                if (report && freed > 0) {
+                    Toast.makeText(this, L.t("Освобождено") + " " + Ui.size(freed),
+                            Toast.LENGTH_SHORT).show();
                 }
             });
         }).start();

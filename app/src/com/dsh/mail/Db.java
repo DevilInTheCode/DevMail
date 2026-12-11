@@ -1650,6 +1650,28 @@ public class Db extends SQLiteOpenHelper {
         getWritableDatabase().update("messages", v, "id=?", new String[]{String.valueOf(messageId)});
     }
 
+    /** Забывает только те вложения, чьи файлы удалила политика кеша. */
+    public void forgetAttachments(List<String> paths) {
+        if (paths == null || paths.isEmpty()) return;
+        ContentValues v = new ContentValues();
+        v.putNull("path");
+        v.put("state", 0);
+        v.put("width", 0);
+        v.put("height", 0);
+        for (int from = 0; from < paths.size(); from += 400) {
+            int to = Math.min(paths.size(), from + 400);
+            StringBuilder ph = new StringBuilder();
+            String[] args = new String[to - from];
+            for (int i = from; i < to; i++) {
+                if (i > from) ph.append(',');
+                ph.append('?');
+                args[i - from] = paths.get(i);
+            }
+            getWritableDatabase().update("attachments", v,
+                    "path IN (" + ph + ")", args);
+        }
+    }
+
     /** Сбрасывает пути вложений после очистки кеша: файлов больше нет. */
     public void clearAttachments() {
         ContentValues v = new ContentValues();

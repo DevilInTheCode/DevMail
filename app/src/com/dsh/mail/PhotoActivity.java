@@ -2,7 +2,9 @@ package com.dsh.mail;
 
 import android.animation.ValueAnimator;
 import android.app.Activity;
+import android.Manifest;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Color;
@@ -37,12 +39,17 @@ public class PhotoActivity extends Activity {
     public static final String EXTRA_PATHS = "paths";
     public static final String EXTRA_NAMES = "names";
     public static final String EXTRA_INDEX = "index";
+    public static final String EXTRA_PEER = "peer";
+    private static final int REQ_STORAGE = 35;
 
     private ImageView image;
     private TextView name;
     private TextView counter;
     private View closeBtn;
     private View shareBtn;
+    private View saveBtn;
+    private String peerEmail = "";
+    private Runnable pendingStorageAction;
 
     private ArrayList<String> paths = new ArrayList<String>();
     private ArrayList<String> names = new ArrayList<String>();
@@ -85,6 +92,8 @@ public class PhotoActivity extends Activity {
         }
         position = getIntent().getIntExtra(EXTRA_INDEX, 0);
         if (position < 0 || position >= paths.size()) position = 0;
+        peerEmail = getIntent().getStringExtra(EXTRA_PEER);
+        if (peerEmail == null) peerEmail = "";
 
         FrameLayout root = new FrameLayout(this);
         root.setId(View.generateViewId());
@@ -116,6 +125,22 @@ public class PhotoActivity extends Activity {
         close.setOnClickListener(v -> finish());
         root.addView(close);
         closeBtn = close;
+
+        TextView save = new TextView(this);
+        FrameLayout.LayoutParams dlp = new FrameLayout.LayoutParams(dp(44), dp(44));
+        dlp.gravity = Gravity.TOP | Gravity.RIGHT;
+        dlp.rightMargin = dp(64);
+        dlp.topMargin = top;
+        save.setLayoutParams(dlp);
+        save.setText("⤓");
+        save.setTextSize(20);
+        save.setTextColor(Color.WHITE);
+        save.setGravity(Gravity.CENTER);
+        save.setBackgroundResource(R.drawable.chip_bg);
+        save.setContentDescription(L.t("Сохранить на диск"));
+        save.setOnClickListener(v -> saveCurrent());
+        root.addView(save);
+        saveBtn = save;
 
         TextView share = new TextView(this);
         FrameLayout.LayoutParams slp = new FrameLayout.LayoutParams(dp(44), dp(44));
@@ -260,6 +285,7 @@ public class PhotoActivity extends Activity {
     private void toggleChrome() {
         chromeVisible = !chromeVisible;
         fadeChrome(closeBtn, chromeVisible);
+        fadeChrome(saveBtn, chromeVisible);
         fadeChrome(shareBtn, chromeVisible);
         if (hasName) fadeChrome(name, chromeVisible);
         if (paths.size() > 1) fadeChrome(counter, chromeVisible);
@@ -331,6 +357,62 @@ public class PhotoActivity extends Activity {
         counter.setVisibility(paths.size() > 1 && chromeVisible ? View.VISIBLE : View.GONE);
         counter.setAlpha(chromeVisible ? 1f : 0f);
         load(paths.get(position), loadToken);
+    }
+
+    private void saveCurrent() {
+        if (position < 0 || position >= paths.size()) return;
+        final String path = paths.get(position);
+        final File f = new File(path);
+        if (!f.isFile()) {
+            Toast.makeText(this, L.t("Файл не найден"), Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final String display = names.size() > position ? names.get(position) : f.getName();
+        ensureStorage(() -> new Thread(() -> {
+            String saved = null;
+            String err = null;
+            try {
+                saved = DownloadSaver.save(PhotoActivity.this, peerEmail, f, display);
+            } catch (Exception e) {
+                err = e.getMessage();
+            }
+            final String ok = saved;
+            final String bad = err;
+            runOnUiThread(() -> {
+                if (ok != null) {
+                    Toast.makeText(this, L.t("Сохранено в ") + ok, Toast.LENGTH_LONG).show();
+                } else {
+                    Toast.makeText(this, L.t("Не удалось сохранить: ")
+                            + (bad == null ? "" : bad), Toast.LENGTH_LONG).show();
+                }
+            });
+        }).start());
+    }
+
+    /** Разрешение на запись в общую память нужно только на Android 8–9. */
+    private void ensureStorage(final Runnable action) {
+        if (!DownloadSaver.needsStoragePermission()
+                || checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                        == PackageManager.PERMISSION_GRANTED) {
+            action.run();
+            return;
+        }
+        pendingStorageAction = action;
+        requestPermissions(new String[]{Manifest.permission.WRITE_EXTERNAL_STORAGE}, REQ_STORAGE);
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int req, String[] perms, int[] res) {
+        super.onRequestPermissionsResult(req, perms, res);
+        if (req != REQ_STORAGE) return;
+        Runnable action = pendingStorageAction;
+        pendingStorageAction = null;
+        if (res.length > 0 && res[0] == PackageManager.PERMISSION_GRANTED) {
+            if (action != null) action.run();
+        } else {
+            Toast.makeText(this, L.t("Нет разрешения на запись в память"),
+                    Toast.LENGTH_SHORT).show();
+        }
     }
 
     private void shareCurrent() {
