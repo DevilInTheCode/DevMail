@@ -129,6 +129,14 @@
                 android:text="@string/block_contact"
                 android:textStyle="bold"
                 android:textColor="?attr/c_danger" />
+
+            <TextView
+                android:id="@+id/btnUnblockContact"
+                style="@style/Chip"
+                android:text="@string/unblock_contact"
+                android:textStyle="bold"
+                android:textColor="?attr/c_accent"
+                android:visibility="gone" />
         </LinearLayout>
     </LinearLayout>
 

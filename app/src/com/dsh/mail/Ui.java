@@ -4,12 +4,14 @@ import android.app.Activity;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
+import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.BitmapShader;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
 import android.text.format.DateFormat;
 import android.util.TypedValue;
 import android.view.View;
@@ -19,6 +21,8 @@ import android.widget.ImageView;
 import java.util.Calendar;
 
 public final class Ui {
+
+    public static final String PROBLEM_URL = "https://www.donationalerts.com/r/randompiggy";
 
     private static final int[] PALETTE = {
             0xFF00A884, 0xFF53BDEB, 0xFFE542A3, 0xFFF4A460,
@@ -56,6 +60,17 @@ public final class Ui {
         if (cm == null) return;
         cm.setPrimaryClip(ClipData.newPlainText("DevMail", text == null ? "" : text));
         android.widget.Toast.makeText(c, L.t("Скопировано"), android.widget.Toast.LENGTH_SHORT).show();
+    }
+
+    /** Открывает ссылку в браузере; если браузера нет — копирует её. */
+    public static void openUrl(Context c, String url) {
+        try {
+            Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            c.startActivity(i);
+        } catch (Throwable e) {
+            copy(c, url);
+        }
     }
 
     public static int dp(Context c, float v) {

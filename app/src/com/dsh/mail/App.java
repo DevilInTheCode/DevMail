@@ -73,11 +73,11 @@ public class App extends Application {
             try {
                 PackageInfo pi = c.getPackageManager()
                         .getPackageInfo(c.getPackageName(), 0);
-                if (pi != null) return pi.versionCode + "/" + pi.versionName;
+                if (pi != null && pi.versionName != null) return pi.versionName;
             } catch (Throwable ignored) {
             }
         }
-        return "79/6.2";
+        return "6.5";
     }
 
     /** Отчёт о прошлом падении, если он ещё не показан. */

@@ -19,7 +19,7 @@ import android.os.IBinder;
  */
 public class LiveService extends Service {
 
-    private static final String CH = "live";
+    private static final String CH = "live_silent";
     private static final int ID = 2;
     static final String ACTION_STOP = "com.dsh.mail.STOP_LIVE";
 
@@ -94,9 +94,18 @@ public class LiveService extends Service {
     private Notification notification() {
         NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
         if (Build.VERSION.SDK_INT >= 26) {
-            NotificationChannel ch = new NotificationChannel(CH, L.t("Соединение"), NotificationManager.IMPORTANCE_MIN);
+            // Отдельный канал без важности: foreground-service продолжает работать,
+            // но в шторке не висит постоянное уведомление о «живом соединении».
+            try {
+                nm.deleteNotificationChannel("live");
+            } catch (Throwable ignored) {
+            }
+            NotificationChannel ch = new NotificationChannel(
+                    CH, L.t("Соединение"), NotificationManager.IMPORTANCE_NONE);
             ch.setShowBadge(false);
             ch.setSound(null, null);
+            ch.enableVibration(false);
+            ch.setLockscreenVisibility(Notification.VISIBILITY_SECRET);
             nm.createNotificationChannel(ch);
         }
         int flags = PendingIntent.FLAG_UPDATE_CURRENT;
@@ -117,6 +126,9 @@ public class LiveService extends Service {
                 .setContentText(L.t("Почта проверяется в реальном времени"))
                 .setContentIntent(pi)
                 .setOngoing(true)
+                .setShowWhen(false)
+                .setLocalOnly(true)
+                .setPriority(Notification.PRIORITY_MIN)
                 .addAction(new Notification.Action.Builder(
                         android.R.drawable.ic_menu_close_clear_cancel, L.t("Отключить"), ps).build());
         return b.build();

@@ -392,21 +392,47 @@ public class ChatActivity extends Activity {
         }
     }
 
-    /** Плашка «Новый контакт»: принять или заблокировать, как в Telegram. */
+    /** Плашка «Новый контакт» и кнопка разблокировки в заблокированном чате. */
     private void setupContactBar() {
         final View bar = findViewById(R.id.contactBar);
         if (bar == null) return;
-        if (debugChat || db.isBlocked(threadKey) || db.isAccepted(threadKey) || db.hasOutgoing(threadKey)) {
+        if (debugChat) {
+            bar.setVisibility(View.GONE);
+            return;
+        }
+        final TextView title = (TextView) findViewById(R.id.contactBarTitle);
+        final View accept = findViewById(R.id.btnAcceptContact);
+        final View block = findViewById(R.id.btnBlockContact);
+        final View unblock = findViewById(R.id.btnUnblockContact);
+        if (db.isBlocked(threadKey)) {
+            bar.setVisibility(View.VISIBLE);
+            title.setText(L.t("Контакт заблокирован"));
+            accept.setVisibility(View.GONE);
+            block.setVisibility(View.GONE);
+            unblock.setVisibility(View.VISIBLE);
+            unblock.setOnClickListener(v -> {
+                db.setBlocked(threadKey, false);
+                db.setAccepted(threadKey, true);
+                bar.setVisibility(View.GONE);
+                Toast.makeText(this, L.t("Контакт разблокирован"), Toast.LENGTH_SHORT).show();
+            });
+            return;
+        }
+        if (db.isAccepted(threadKey) || db.hasOutgoing(threadKey)) {
             bar.setVisibility(View.GONE);
             return;
         }
         bar.setVisibility(View.VISIBLE);
-        findViewById(R.id.btnAcceptContact).setOnClickListener(v -> {
+        title.setText(L.t("Новый контакт"));
+        accept.setVisibility(View.VISIBLE);
+        block.setVisibility(View.VISIBLE);
+        unblock.setVisibility(View.GONE);
+        accept.setOnClickListener(v -> {
             db.setAccepted(threadKey, true);
             bar.setVisibility(View.GONE);
             Toast.makeText(this, L.t("Контакт принят"), Toast.LENGTH_SHORT).show();
         });
-        findViewById(R.id.btnBlockContact).setOnClickListener(v -> confirmBlock());
+        block.setOnClickListener(v -> confirmBlock());
     }
 
     private void confirmBlock() {
@@ -478,6 +504,7 @@ public class ChatActivity extends Activity {
                         if (blocked) {
                             db.setBlocked(threadKey, false);
                             db.setAccepted(threadKey, true);
+                            setupContactBar();
                             Toast.makeText(this, L.t("Контакт разблокирован"),
                                     Toast.LENGTH_SHORT).show();
                         } else {

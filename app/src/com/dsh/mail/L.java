@@ -353,6 +353,9 @@ public final class L {
         DICT.put("Бордо", "Burgundy");
         DICT.put("Фиолетовый", "Purple");
         DICT.put("Заблокированные", "Blocked");
+        DICT.put("Черный список", "Blacklist");
+        DICT.put("Черный список пуст", "Blacklist is empty");
+        DICT.put("Заблокированные контакты появятся здесь.", "Blocked contacts will appear here.");
         DICT.put("Разблокировать", "Unblock");
         DICT.put("Разблокировать контакт?", "Unblock this contact?");
         DICT.put("Контакт разблокирован", "Contact unblocked");
@@ -531,6 +534,10 @@ public final class L {
         DICT.put("Закрыть", "Close");
         DICT.put("Сначала добавьте аккаунт", "Add an account first");
         DICT.put("Проверить обновления", "Check for updates");
+        DICT.put("Сообщить о проблеме", "Report a problem");
+        DICT.put("Сообщить", "Report");
+        DICT.put("Код скопирован. Сообщите о проблеме по ссылке.",
+                "The code has been copied. Report the problem using the link.");
         DICT.put("Проверяю обновления…", "Checking for updates…");
         DICT.put("Проверяю обновления", "Checking for updates");
         DICT.put("Не удалось проверить обновления: ", "Could not check for updates: ");

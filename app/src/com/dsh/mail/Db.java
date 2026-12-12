@@ -693,7 +693,77 @@ public class Db extends SQLiteOpenHelper {
         return chatRows("m.account_id=?", new String[]{String.valueOf(accountId)}, 300);
     }
 
+    /**
+     * Заблокированные контакты в виде обычных строк списка чатов: последнее
+     * сообщение, время, непрочитанные. Их письма продолжают приходить и
+     * сохраняться, просто не показываются в основном списке.
+     */
+    public List<ChatItem> blockedChats() {
+        java.util.Set<String> keys = blockedThreads();
+        List<ChatItem> out = new ArrayList<ChatItem>();
+        if (keys.isEmpty()) return out;
+        StringBuilder cond = new StringBuilder("m.thread_key IN (");
+        for (int i = 0; i < keys.size(); i++) {
+            if (i > 0) cond.append(',');
+            cond.append('?');
+        }
+        cond.append(')');
+        List<ChatItem> found = chatRows(cond.toString(),
+                keys.toArray(new String[0]), 300, true);
+        for (ChatItem it : found) {
+            if (keys.contains(it.threadKey)) out.add(it);
+        }
+        // Контакт мог остаться заблокированным после очистки чата: показываем
+        // его строкой без сообщений, чтобы из чёрного списка можно было выйти.
+        Map<String, String> aliases = chatNames();
+        Map<Long, String> accEmails = new HashMap<Long, String>();
+        for (Account a : accounts()) accEmails.put(a.id, a.email);
+        for (String key : keys) {
+            boolean present = false;
+            for (ChatItem it : out) {
+                if (key.equals(it.threadKey)) {
+                    present = true;
+                    break;
+                }
+            }
+            if (present) continue;
+            ChatItem it = new ChatItem();
+            it.threadKey = key;
+            int bar = key.indexOf('|');
+            if (bar >= 0) {
+                try {
+                    it.accountId = Long.parseLong(key.substring(0, bar));
+                } catch (Exception ignored) {
+                }
+                String mail = key.substring(bar + 1);
+                if (mail.indexOf('@') > 0) it.email = mail;
+            }
+            it.accountEmail = accEmails.get(it.accountId);
+            it.name = aliases.get(key);
+            if (it.name == null || it.name.trim().length() == 0) {
+                it.name = it.email != null && it.email.trim().length() > 0
+                        ? it.email : fallbackName(key);
+            }
+            it.snippet = L.t("Здесь пусто, сообщений пока нет.");
+            int[] f = chatFlags().get(key);
+            if (f != null) {
+                it.pinned = f[0] == 1;
+                it.muted = f[1] == 1;
+            }
+            out.add(it);
+        }
+        out.sort((a, b) -> {
+            if (a.pinned != b.pinned) return a.pinned ? -1 : 1;
+            return Long.compare(b.date, a.date);
+        });
+        return out;
+    }
+
     private List<ChatItem> chatRows(String cond, String[] args, int limit) {
+        return chatRows(cond, args, limit, false);
+    }
+
+    private List<ChatItem> chatRows(String cond, String[] args, int limit, boolean keepBlocked) {
         List<ChatItem> out = new ArrayList<ChatItem>();
         String sql = CHAT_SELECT + (cond == null || cond.length() == 0 ? "" : " AND " + cond)
                 + " GROUP BY m.thread_key ORDER BY (m.thread_key='debug') DESC, m.date DESC LIMIT " + limit;
@@ -742,7 +812,7 @@ public class Db extends SQLiteOpenHelper {
             }
         }
         java.util.Set<String> blocked = blockedThreads();
-        if (!blocked.isEmpty()) {
+        if (!keepBlocked && !blocked.isEmpty()) {
             for (int i = out.size() - 1; i >= 0; i--) {
                 if (blocked.contains(out.get(i).threadKey)) out.remove(i);
             }
@@ -1616,6 +1686,8 @@ public class Db extends SQLiteOpenHelper {
     public int unreadTotal() {
         Cursor c = getReadableDatabase().rawQuery(
                 "SELECT COUNT(*) FROM messages m WHERE m.outgoing=0 AND m.thread_key<>'debug'"
+                        + " AND m.thread_key NOT IN"
+                        + " (SELECT thread_key FROM chat_flags WHERE blocked=1)"
                         + " AND m.id > COALESCE((SELECT r.last_id FROM reads r"
                         + " WHERE r.thread_key=m.thread_key),0)", null);
         try {

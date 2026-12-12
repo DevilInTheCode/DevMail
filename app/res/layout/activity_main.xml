@@ -289,7 +289,7 @@
                     android:paddingRight="10dp" />
 
                 <TextView
-                    android:id="@+id/btnBlocked"
+                    android:id="@+id/btnBlacklist"
                     style="@style/Card"
                     android:textSize="14sp"
                     android:textColor="?attr/c_text" />
@@ -356,6 +356,12 @@
                     style="@style/Card"
                     android:textSize="14sp"
                     android:textColor="?attr/c_accent" />
+
+                <TextView
+                    android:id="@+id/btnReportProblem"
+                    style="@style/Card"
+                    android:textSize="14sp"
+                    android:textColor="?attr/c_text" />
 
                 <TextView
                     android:id="@+id/appVersion"

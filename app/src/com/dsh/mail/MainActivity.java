@@ -264,6 +264,12 @@ public class MainActivity extends Activity {
         upd.setText(L.t("Проверить обновления"));
         upd.setOnClickListener(v -> Updater.check(this, false));
 
+        TextView report = (TextView) findViewById(R.id.btnReportProblem);
+        if (report != null) {
+            report.setText(L.t("Сообщить о проблеме"));
+            report.setOnClickListener(v -> Ui.openUrl(this, Ui.PROBLEM_URL));
+        }
+
         tabChats = (TextView) findViewById(R.id.tabChats);
         tabSettings = (TextView) findViewById(R.id.tabSettings);
         tabChats.setOnClickListener(v -> showTab(0));
@@ -275,7 +281,8 @@ public class MainActivity extends Activity {
         findViewById(R.id.btnTheme).setOnClickListener(v -> showThemeList());
         findViewById(R.id.btnListBg).setOnClickListener(v -> showListBgMenu());
         findViewById(R.id.btnGravatar).setOnClickListener(v -> toggleGravatar());
-        findViewById(R.id.btnBlocked).setOnClickListener(v -> confirmUnblockAll());
+        findViewById(R.id.btnBlacklist).setOnClickListener(v ->
+                startActivity(new Intent(this, BlacklistActivity.class)));
         SeekBar seek = (SeekBar) findViewById(R.id.seekRowAlpha);
         seek.setMax(90);
         seek.setProgress(appPrefs().getInt("row_transparency", 0));
@@ -378,10 +385,11 @@ public class MainActivity extends Activity {
         db.log(L.t("Падение"), text);
         if (isFinishing()) return;
         String shown = text.length() > 6000 ? text.substring(0, 6000) + "\n…" : text;
+        Ui.copy(this, text);
         new AlertDialog.Builder(this)
                 .setTitle(L.t("Отчёт о падении"))
-                .setMessage(shown)
-                .setPositiveButton(L.t("Скопировать"), (d, w) -> Ui.copy(this, text))
+                .setMessage(shown + "\n\n" + L.t("Код скопирован. Сообщите о проблеме по ссылке."))
+                .setPositiveButton(L.t("Сообщить"), (d, w) -> Ui.openUrl(this, Ui.PROBLEM_URL))
                 .setNegativeButton(L.t("Закрыть"), null)
                 .show();
     }
@@ -617,9 +625,7 @@ public class MainActivity extends Activity {
 
     private void setupVersion() {
         TextView v = (TextView) findViewById(R.id.appVersion);
-        String raw = App.version();
-        String nice = raw.contains("/") ? raw.substring(raw.indexOf('/') + 1) + " · " + raw.substring(0, raw.indexOf('/')) : raw;
-        v.setText("DevMail " + nice);
+        v.setText("DevMail " + App.version());
         v.setOnClickListener(x -> {
             long now = System.currentTimeMillis();
             if (now - lastVerTap > 1200) verTaps = 0;
@@ -955,35 +961,13 @@ public class MainActivity extends Activity {
                     + (listBgPath() == null ? L.t("как в теме") : L.t("изображение")));
         }
         applyRowAlpha();
-        applyBlockedRow();
+        applyBlacklistRow();
     }
 
-    private void applyBlockedRow() {
-        TextView t = (TextView) findViewById(R.id.btnBlocked);
-        if (t == null || db == null) return;
-        int n = db.blockedThreads().size();
-        t.setText(n > 0 ? L.t("Разблокировать всех") + " (" + n + ")" : L.t("Разблокировать всех"));
-    }
-
-    /** Одна кнопка вместо списка: имена всё равно неизвестны, проще снять блокировку со всех. */
-    private void confirmUnblockAll() {
-        final List<String> keys = new ArrayList<String>(db.blockedThreads());
-        if (keys.isEmpty()) {
-            Toast.makeText(this, L.t("Нет заблокированных контактов"), Toast.LENGTH_SHORT).show();
-            return;
-        }
-        new AlertDialog.Builder(this)
-                .setTitle(L.t("Разблокировать всех?"))
-                .setMessage(L.t("Будет разблокировано контактов: ") + keys.size())
-                .setPositiveButton(L.t("Разблокировать всех"), (d, w) -> {
-                    int n = db.unblockAll();
-                    applyBlockedRow();
-                    reload();
-                    Toast.makeText(this, L.t("Разблокировано контактов: ") + n,
-                            Toast.LENGTH_SHORT).show();
-                })
-                .setNegativeButton(L.t("Отмена"), null)
-                .show();
+    private void applyBlacklistRow() {
+        TextView t = (TextView) findViewById(R.id.btnBlacklist);
+        if (t == null) return;
+        t.setText(L.t("Черный список"));
     }
 
     private void applyRowAlpha() {

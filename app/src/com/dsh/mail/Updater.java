@@ -37,7 +37,7 @@ final class Updater {
     private Updater() {
     }
 
-    /** Версия приложения без номера сборки: «54/4.2» → «4.2». */
+    /** Версия приложения без номера сборки. */
     static String currentVersion() {
         String raw = App.version();
         int slash = raw.indexOf('/');
