@@ -637,6 +637,45 @@ public final class L {
         DICT.put("Отпустите кнопку — кружок прикрепится", "Release the button to attach the video note");
         DICT.put("Не удалось открыть выбор видео", "Could not open video picker");
         DICT.put("Нужны разрешения на камеру и микрофон", "Camera and microphone permissions are required");
+        DICT.put("Группа", "Group");
+        DICT.put("Групповой чат", "Group chat");
+        DICT.put("Новый чат", "New chat");
+        DICT.put("Название чата", "Chat name");
+        DICT.put("Например: Семья", "For example: Family");
+        DICT.put("Аккаунт", "Account");
+        DICT.put("Создать чат", "New group chat");
+        DICT.put("Написать письмо", "New email");
+        DICT.put("Участники", "Members");
+        DICT.put("Добавить участников", "Add members");
+        DICT.put("Разослать приглашение", "Resend invite");
+        DICT.put("Приглашение в чат", "Group chat invite");
+        DICT.put("Приглашение отправлено: ", "Invite sent: ");
+        DICT.put("Отправляем приглашение участникам…", "Sending invites…");
+        DICT.put("Участники добавлены", "Members added");
+        DICT.put("Не удалось пригласить ", "Could not invite ");
+        DICT.put("Пропущено приглашение (нет шифрования): ", "Invite skipped (no encryption): ");
+        DICT.put("Нет диалогов с шифрованием", "No chats with encryption");
+        DICT.put("Нет общего ключа группы", "Group key is missing");
+        DICT.put("Групповой чат не настроен", "Group chat is not configured");
+        DICT.put("В чате нет участников", "No members in this chat");
+        DICT.put("Выберите хотя бы один диалог", "Select at least one chat");
+        DICT.put("Введите название чата", "Enter a chat name");
+        DICT.put("Выберите диалоги с настроенным шифрованием. В группу попадут только они.", "Pick chats with encryption enabled. Only they will join the group.");
+        DICT.put("Выберите участников из диалогов. В группу попадут только контакты с шифрованием.", "Pick members from chats. Only contacts with encryption will join the group.");
+        DICT.put("В группе шифрование обязательно", "Encryption is required in a group chat");
+        DICT.put("Группа шифруется общим ключом. Новые участники получают его в приглашении.", "The group uses a shared key. New members receive it in the invite.");
+        DICT.put("Маскировка общая для всей группы. После изменения участникам автоматически уходят новые приглашения.", "Masking is shared by the whole group. New invites are sent automatically after a change.");
+        DICT.put("Маскировка обновлена — участникам отправляются приглашения", "Masking updated — sending invites to members");
+        DICT.put("Нераспознанное групповое письмо", "Unrecognized group message");
+        DICT.put("Новое название увидят все участники чата.", "The new name is visible to all members.");
+        DICT.put("Маскировка", "Masking");
+        DICT.put("Маскировка не подошла — отправлено ", "Masking failed — sent ");
+        DICT.put("Участников: ", "Members: ");
+        DICT.put("Чат создан", "Chat created");
+        DICT.put("Реакция", "React");
+        DICT.put("Убрать реакцию", "Remove reaction");
+        DICT.put("Не удалось обновить состав: ", "Could not update members: ");
+        DICT.put("Не удалось отправить реакцию: ", "Could not send reaction: ");
     }
 
     public static void init(Context c) {

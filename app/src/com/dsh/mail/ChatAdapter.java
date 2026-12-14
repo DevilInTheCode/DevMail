@@ -260,11 +260,18 @@ public class ChatAdapter extends BaseAdapter {
             content.setBackgroundResource(sel ? R.drawable.row_chat_sel : R.drawable.row_chat);
         }
 
+        View groupIcon = v.findViewById(R.id.groupIcon);
+        if (groupIcon != null) groupIcon.setVisibility(it.group ? View.VISIBLE : View.GONE);
         TextView avatar = (TextView) v.findViewById(R.id.avatar);
-        avatar.setText(Ui.initials(it.name, it.email));
-        avatar.setBackground(Ui.circle(Ui.avatarColor(it.email)));
+        if (it.group) {
+            avatar.setText("👥");
+            avatar.setBackground(Ui.circle(Ui.attr(ctx, R.attr.c_accent)));
+        } else {
+            avatar.setText(Ui.initials(it.name, it.email));
+            avatar.setBackground(Ui.circle(Ui.avatarColor(it.email)));
+        }
         ImageView avatarImg = (ImageView) v.findViewById(R.id.avatarImg);
-        Bitmap photo = Avatars.load(ctx, it.email, Ui.dp(ctx, 46));
+        Bitmap photo = it.group ? null : Avatars.load(ctx, it.email, Ui.dp(ctx, 46));
         if (photo != null) {
             avatarImg.setImageBitmap(photo);
             avatarImg.setVisibility(View.VISIBLE);

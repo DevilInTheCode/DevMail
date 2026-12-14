@@ -33,4 +33,8 @@ public class MailMessage {
     public boolean enc;
     /** Сырой блок шифротекста, если расшифровать сразу не удалось. */
     public String encRaw = "";
+
+    public boolean isGroup() {
+        return GroupChat.isGroupThread(threadKey);
+    }
 }

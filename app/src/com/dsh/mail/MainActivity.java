@@ -252,11 +252,22 @@ public class MainActivity extends Activity {
         findViewById(R.id.btnNew).setOnClickListener(v -> {
             if (db.accounts().isEmpty()) {
                 startActivity(new Intent(this, AccountEditActivity.class));
-            } else {
-                Intent compose = new Intent(this, ComposeActivity.class);
-                if (selAccount != -1) compose.putExtra("account", selAccount);
-                startActivity(compose);
+                return;
             }
+            final String[] items = {L.t("Создать чат"), L.t("Написать письмо")};
+            new AlertDialog.Builder(this)
+                    .setItems(items, (d, w) -> {
+                        if (w == 0) {
+                            Intent chat = new Intent(this, GroupCreateActivity.class);
+                            if (selAccount != -1) chat.putExtra("account", selAccount);
+                            startActivity(chat);
+                        } else {
+                            Intent compose = new Intent(this, ComposeActivity.class);
+                            if (selAccount != -1) compose.putExtra("account", selAccount);
+                            startActivity(compose);
+                        }
+                    })
+                    .show();
         });
         findViewById(R.id.btnAddAccount).setOnClickListener(v ->
                 startActivity(new Intent(this, AccountEditActivity.class)));

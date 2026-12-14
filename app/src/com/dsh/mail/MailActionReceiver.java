@@ -69,6 +69,43 @@ public class MailActionReceiver extends BroadcastReceiver {
                         }
                     }
                     if (a == null) throw new Exception(L.t("аккаунт не найден"));
+                    if (GroupChat.isGroupThread(thread)) {
+                        MailGroup g = db.group(thread);
+                        if (g == null) throw new Exception(L.t("Групповой чат не настроен"));
+                        String to = GroupChat.join(GroupChat.recipients(db, a, g));
+                        if (to.length() == 0) throw new Exception(L.t("В чате нет участников"));
+                        String subject = g.name == null || g.name.trim().length() == 0
+                                ? L.t("Группа") : g.name;
+                        MailMessage loc = new MailMessage();
+                        loc.accountId = a.id;
+                        loc.folder = "SENT";
+                        loc.uid = -(System.currentTimeMillis());
+                        loc.threadKey = thread;
+                        loc.peerName = g.name;
+                        loc.peerEmail = a.email;
+                        loc.subject = subject;
+                        loc.date = System.currentTimeMillis();
+                        loc.snippet = body.replace('\n', ' ').replace('\r', ' ').trim();
+                        loc.body = body;
+                        loc.seen = true;
+                        loc.outgoing = true;
+                        loc.state = MailMessage.ST_SENDING;
+                        loc.enc = true;
+                        long localId = db.insertMessage(loc);
+                        try {
+                            GroupChat.sendInvites(ctx, db, a, g, false);
+                            String msgid = MailService.sendGroup(ctx, db, a, to, subject,
+                                    GroupChat.messageBody(db, g, a, body, null, null),
+                                    null, localId, thread, g.groupId);
+                            db.finishSend(localId, msgid, MailMessage.ST_SENT);
+                        } catch (Throwable sendError) {
+                            db.updateMessageState(localId, MailMessage.ST_FAILED);
+                            throw sendError;
+                        }
+                        db.markThreadSeen(thread);
+                        Notifier.cancelThread(ctx, thread);
+                        return;
+                    }
                     String subject = db.lastSubject(thread);
                     if (subject == null) subject = "";
                     if (!subject.toLowerCase(java.util.Locale.US).startsWith("re:")) subject = "Re: " + subject;

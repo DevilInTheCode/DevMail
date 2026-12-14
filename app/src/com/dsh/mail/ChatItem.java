@@ -21,4 +21,8 @@ public class ChatItem {
     public boolean muted;
     /** У чата настроен ключ и включено шифрование. */
     public boolean enc;
+    /** Групповой чат: название, состав и иконка 💬 в списке. */
+    public boolean group;
+    public String groupId = "";
+    public int members;
 }

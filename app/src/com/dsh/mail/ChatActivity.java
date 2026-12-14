@@ -84,6 +84,8 @@ public class ChatActivity extends Activity {
     private String peerName;
     private String peerEmail;
     private long accountId;
+    private boolean groupChat;
+    private MailGroup group;
 
     private MsgAdapter adapter;
     private ListView list;
@@ -205,19 +207,29 @@ public class ChatActivity extends Activity {
         if (peerName == null || peerName.trim().isEmpty()) peerName = peerEmail;
         if (peerName == null || peerName.trim().isEmpty()) peerName = Db.fallbackName(threadKey);
 
+        groupChat = GroupChat.isGroupThread(threadKey);
+        group = groupChat ? db.group(threadKey) : null;
+        if (groupChat && group != null && group.name != null && group.name.trim().length() > 0) {
+            peerName = group.name;
+        }
         originalName = peerName;
         String alias = db.chatName(threadKey);
         if (alias != null && alias.trim().length() > 0) peerName = alias;
 
         avatarView = (TextView) findViewById(R.id.avatar);
         peerNameView = (TextView) findViewById(R.id.peerName);
-        avatarView.setText(Ui.initials(peerName, peerEmail));
-        avatarView.setBackground(Ui.circle(Ui.avatarColor(peerEmail)));
+        if (groupChat) {
+            avatarView.setText("👥");
+            avatarView.setBackground(Ui.circle(Ui.attr(this, R.attr.c_accent)));
+        } else {
+            avatarView.setText(Ui.initials(peerName, peerEmail));
+            avatarView.setBackground(Ui.circle(Ui.avatarColor(peerEmail)));
+        }
         avatarImg = (ImageView) findViewById(R.id.avatarImg);
         findViewById(R.id.avatarBox).setOnClickListener(v -> showContactCard());
         findViewById(R.id.peerInfo).setOnClickListener(v -> showContactCard());
         applyAvatar();
-        if (!Db.DEBUG_THREAD.equals(threadKey) && peerEmail.length() > 0) {
+        if (!groupChat && !Db.DEBUG_THREAD.equals(threadKey) && peerEmail.length() > 0) {
             List<String> avatars = new ArrayList<String>();
             avatars.add(peerEmail);
             Gravatar.ensure(this, avatars, () -> {
@@ -225,7 +237,7 @@ public class ChatActivity extends Activity {
             });
         }
         peerNameView.setText(peerName);
-        ((TextView) findViewById(R.id.peerEmail)).setText(peerEmail);
+        ((TextView) findViewById(R.id.peerEmail)).setText(groupChat ? groupSubtitle() : peerEmail);
         findViewById(R.id.btnBack).setOnClickListener(v -> finish());
         findViewById(R.id.btnChatMenu).setOnClickListener(v -> showChatMenu());
 
@@ -258,6 +270,7 @@ public class ChatActivity extends Activity {
             if (swipe != null && swipe.isActive()) return;
             showActions(mm);
         });
+        adapter.setOnReaction(mm -> showReactionPicker(mm));
         list.setAdapter(adapter);
         swipe = new ListSwipe(list, true, row -> row, (pos, dir) -> {
             MailMessage m = adapter.messageAt(pos);
@@ -473,34 +486,59 @@ public class ChatActivity extends Activity {
         final boolean pinned = db.isPinned(threadKey);
         final boolean muted = db.isMuted(threadKey);
         final boolean blocked = db.isBlocked(threadKey);
-        final String[] items = {
-                pinned ? L.t("Открепить") : L.t("Закрепить"),
-                muted ? L.t("Включить звук") : L.t("Без звука"),
-                L.t("Переименовать чат"),
-                L.t("Фон чата из галереи"),
-                L.t("Убрать фон"),
-                blocked ? L.t("Разблокировать") : L.t("Заблокировать"),
-                L.t("Очистить диалог"),
-                L.t("Экспорт переписки"),
-                L.t("Шифрование") + (encOn() ? " 🔒" : "")};
+        final List<String> items = new ArrayList<String>();
+        final List<String> actions = new ArrayList<String>();
+        if (groupChat) {
+            items.add(L.t("Участники"));
+            actions.add("info");
+            items.add(L.t("Добавить участников"));
+            actions.add("add");
+        }
+        items.add(pinned ? L.t("Открепить") : L.t("Закрепить"));
+        actions.add("pin");
+        items.add(muted ? L.t("Включить звук") : L.t("Без звука"));
+        actions.add("mute");
+        items.add(L.t("Переименовать чат"));
+        actions.add("rename");
+        items.add(L.t("Фон чата из галереи"));
+        actions.add("bg");
+        items.add(L.t("Убрать фон"));
+        actions.add("clearbg");
+        if (!groupChat) {
+            items.add(blocked ? L.t("Разблокировать") : L.t("Заблокировать"));
+            actions.add("block");
+        }
+        items.add(L.t("Очистить диалог"));
+        actions.add("clear");
+        items.add(L.t("Экспорт переписки"));
+        actions.add("export");
+        items.add(L.t("Шифрование") + (encOn() ? " 🔒" : ""));
+        actions.add("enc");
         new AlertDialog.Builder(this)
                 .setTitle(peerName)
-                .setItems(items, (d, w) -> {
-                    if (w == 0) {
+                .setItems(items.toArray(new String[0]), (d, w) -> {
+                    String act = actions.get(w);
+                    if ("info".equals(act)) {
+                        showContactCard();
+                    } else if ("add".equals(act)) {
+                        Intent i = new Intent(this, GroupCreateActivity.class);
+                        i.putExtra("add_thread", threadKey);
+                        startActivity(i);
+                    } else if ("pin".equals(act)) {
                         db.setPinned(threadKey, !pinned);
                         Toast.makeText(this, L.t(!pinned ? "Чат закреплён" : "Чат откреплён"),
                                 Toast.LENGTH_SHORT).show();
-                    } else if (w == 1) {
+                    } else if ("mute".equals(act)) {
                         db.setMuted(threadKey, !muted);
                         Toast.makeText(this, L.t(!muted ? "Уведомления выключены" : "Уведомления включены"),
                                 Toast.LENGTH_SHORT).show();
-                    } else if (w == 2) {
+                    } else if ("rename".equals(act)) {
                         renameChat();
-                    } else if (w == 3) {
+                    } else if ("bg".equals(act)) {
                         pickBg();
-                    } else if (w == 4) {
+                    } else if ("clearbg".equals(act)) {
                         clearBg();
-                    } else if (w == 5) {
+                    } else if ("block".equals(act)) {
                         if (blocked) {
                             db.setBlocked(threadKey, false);
                             db.setAccepted(threadKey, true);
@@ -510,9 +548,9 @@ public class ChatActivity extends Activity {
                         } else {
                             confirmBlock();
                         }
-                    } else if (w == 6) {
+                    } else if ("clear".equals(act)) {
                         confirmClearChat();
-                    } else if (w == 7) {
+                    } else if ("export".equals(act)) {
                         exportChat();
                     } else {
                         showEncMenu();
@@ -577,6 +615,12 @@ public class ChatActivity extends Activity {
                         Toast.LENGTH_LONG).show();
                 return;
             }
+            if (groupChat && !checked) {
+                btn.setChecked(true);
+                Toast.makeText(this, L.t("В группе шифрование обязательно"),
+                        Toast.LENGTH_LONG).show();
+                return;
+            }
             db.setEncEnabled(threadKey, checked);
             applyEncUi();
             load();
@@ -587,6 +631,8 @@ public class ChatActivity extends Activity {
         TextView status = (TextView) v.findViewById(R.id.encStatus);
         if (key == null) {
             status.setText(L.t("Ключ не настроен. Покажите свой QR-код или отправьте ссылку — собеседник получит ключ и сможет открыть диалог."));
+        } else if (groupChat && on) {
+            status.setText(L.t("Группа шифруется общим ключом. Новые участники получают его в приглашении."));
         } else if (on) {
             status.setText(L.t("Шифрование включено: письма в этом чате уходят только в зашифрованном виде."));
         } else {
@@ -639,12 +685,19 @@ public class ChatActivity extends Activity {
                 maskHint.setVisibility(View.VISIBLE);
                 maskSpin.setSelection(pick - 1, false);
                 maskHint.setText(maskHintText(pick));
-                Toast.makeText(this, L.t("Маскировка включена — отправьте собеседнику новую ссылку-приглашение"),
-                        Toast.LENGTH_LONG).show();
+                if (groupChat) {
+                    resendGroupInvites();
+                    Toast.makeText(this, L.t("Маскировка обновлена — участникам отправляются приглашения"),
+                            Toast.LENGTH_LONG).show();
+                } else {
+                    Toast.makeText(this, L.t("Маскировка включена — отправьте собеседнику новую ссылку-приглашение"),
+                            Toast.LENGTH_LONG).show();
+                }
             } else {
                 db.setMask(threadKey, 0, null);
                 maskSpin.setVisibility(View.GONE);
                 maskHint.setVisibility(View.GONE);
+                if (groupChat) resendGroupInvites();
                 Toast.makeText(this, L.t("Маскировка выключена"), Toast.LENGTH_SHORT).show();
             }
             applyEncUi();
@@ -658,6 +711,7 @@ public class ChatActivity extends Activity {
                 if (maskSw.isChecked() && db.maskDict(threadKey) != position + 1) {
                     db.setMask(threadKey, position + 1, null);
                     maskHint.setText(maskHintText(position + 1));
+                    if (groupChat) resendGroupInvites();
                 }
             }
 
@@ -667,6 +721,7 @@ public class ChatActivity extends Activity {
         });
 
         TextView qr = (TextView) v.findViewById(R.id.encQr);
+        if (groupChat) qr.setVisibility(View.GONE);
         qr.setText(L.t("Показать мой QR-код"));
         qr.setOnClickListener(x -> {
             encDialog.dismiss();
@@ -674,6 +729,7 @@ public class ChatActivity extends Activity {
         });
 
         TextView share = (TextView) v.findViewById(R.id.encShare);
+        if (groupChat) share.setVisibility(View.GONE);
         share.setText(L.t("Поделиться ссылкой"));
         share.setOnClickListener(x -> {
             encDialog.dismiss();
@@ -681,6 +737,7 @@ public class ChatActivity extends Activity {
         });
 
         TextView scan = (TextView) v.findViewById(R.id.encScan);
+        if (groupChat) scan.setVisibility(View.GONE);
         scan.setText(L.t("Сканировать QR-код"));
         scan.setOnClickListener(x -> {
             encDialog.dismiss();
@@ -688,6 +745,7 @@ public class ChatActivity extends Activity {
         });
 
         TextView paste = (TextView) v.findViewById(R.id.encPaste);
+        if (groupChat) paste.setVisibility(View.GONE);
         paste.setText(L.t("Вставить из буфера"));
         paste.setOnClickListener(x -> {
             encDialog.dismiss();
@@ -695,8 +753,9 @@ public class ChatActivity extends Activity {
         });
 
         TextView reset = (TextView) v.findViewById(R.id.encReset);
+        if (groupChat) reset.setVisibility(View.GONE);
         reset.setText(L.t("Сбросить ключ"));
-        reset.setVisibility(key == null ? View.GONE : View.VISIBLE);
+        reset.setVisibility(groupChat || key == null ? View.GONE : View.VISIBLE);
         reset.setOnClickListener(x -> {
             encDialog.dismiss();
             confirmResetKey();
@@ -710,8 +769,21 @@ public class ChatActivity extends Activity {
         encDialog.show();
     }
 
+    /** После смены маскировки группа должна разослать новый набор участникам. */
+    private void resendGroupInvites() {
+        if (!groupChat) return;
+        final MailGroup g = db.group(threadKey);
+        if (g == null) return;
+        final Account a = db.account(g.accountId);
+        if (a == null) return;
+        new Thread(() -> GroupChat.sendInvites(ChatActivity.this, db, a, g, true)).start();
+    }
+
     /** Подсказка под списком маскировки зависит от выбранного способа. */
     private String maskHintText(int dict) {
+        if (groupChat) {
+            return L.t("Маскировка общая для всей группы. После изменения участникам автоматически уходят новые приглашения.");
+        }
         if (dict == Mask.HTML) {
             return L.t("Письмо будет выглядеть как деловой отчёт с цветной тепловой "
                     + "картой. Ключ у собеседника уже есть — новая ссылка не нужна.");
@@ -895,32 +967,69 @@ public class ChatActivity extends Activity {
     private void renameChat() {
         final EditText e = new EditText(this);
         String alias = db.chatName(threadKey);
-        e.setText(alias == null ? peerName : alias);
+        e.setText(groupChat ? peerName : (alias == null ? peerName : alias));
         e.setSelection(e.getText().length());
         int pad = (int) (16 * getResources().getDisplayMetrics().density);
         e.setPadding(pad, pad, pad, pad);
-        new AlertDialog.Builder(this)
+        AlertDialog.Builder b = new AlertDialog.Builder(this)
                 .setTitle(L.t("Название чата"))
-                .setMessage(L.t("Меняется только на этом телефоне, письма и адрес не затрагиваются."))
+                .setMessage(L.t(groupChat
+                        ? "Новое название увидят все участники чата."
+                        : "Меняется только на этом телефоне, письма и адрес не затрагиваются."))
                 .setView(e)
-                .setNeutralButton(L.t("Сбросить"), (d, w) -> {
-                    db.setChatName(threadKey, null);
-                    applyPeerName();
-                })
                 .setNegativeButton(L.t("Отмена"), null)
                 .setPositiveButton(L.t("Сохранить"), (d, w) -> {
-                    db.setChatName(threadKey, e.getText().toString());
-                    applyPeerName();
-                })
-                .show();
+                    String title = e.getText().toString().trim();
+                    if (title.length() == 0) {
+                        Toast.makeText(this, L.t("Введите название чата"), Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    if (groupChat) {
+                        db.renameGroup(threadKey, title);
+                        MailGroup g = db.group(threadKey);
+                        if (g != null) {
+                            Account a = db.account(g.accountId);
+                            new Thread(() -> GroupChat.sendMembership(
+                                    ChatActivity.this, db, a, g)).start();
+                        }
+                        applyPeerName();
+                    } else {
+                        db.setChatName(threadKey, title);
+                        applyPeerName();
+                    }
+                });
+        if (!groupChat) {
+            b.setNeutralButton(L.t("Сбросить"), (d, w) -> {
+                db.setChatName(threadKey, null);
+                applyPeerName();
+            });
+        }
+        b.show();
     }
 
     private void applyPeerName() {
+        if (groupChat) {
+            group = db.group(threadKey);
+            if (group != null && group.name != null && group.name.trim().length() > 0) {
+                originalName = group.name;
+                peerName = group.name;
+            }
+        }
         String alias = db.chatName(threadKey);
-        peerName = alias != null && alias.trim().length() > 0 ? alias
-                : (originalName == null || originalName.trim().length() == 0 ? peerEmail : originalName);
+        if (alias == null || alias.trim().length() == 0) {
+            peerName = originalName == null || originalName.trim().length() == 0 ? peerEmail : originalName;
+        } else if (!groupChat) {
+            peerName = alias;
+        }
         peerNameView.setText(peerName + (encOn() ? " 🔒" : ""));
-        avatarView.setText(Ui.initials(peerName, peerEmail));
+        avatarView.setText(groupChat ? "👥" : Ui.initials(peerName, peerEmail));
+        TextView sub = (TextView) findViewById(R.id.peerEmail);
+        if (sub != null) sub.setText(groupChat ? groupSubtitle() : peerEmail);
+    }
+
+    private String groupSubtitle() {
+        int n = db.groupMemberCount(threadKey);
+        return L.t("Участников: ") + n;
     }
 
     private void pickBg() {
@@ -1038,11 +1147,17 @@ public class ChatActivity extends Activity {
         LiveSync.poke();
         load();
         applyAvatar();
+        if (groupChat) applyPeerName();
     }
 
     /** Аватарка контакта (если задана вручную) поверх кружка с инициалами. */
     private void applyAvatar() {
         if (avatarImg == null) return;
+        if (groupChat) {
+            avatarImg.setImageDrawable(null);
+            avatarImg.setVisibility(View.GONE);
+            return;
+        }
         Bitmap bm = Avatars.load(this, peerEmail, Ui.dp(this, 40));
         if (bm != null) {
             avatarImg.setImageBitmap(bm);
@@ -1056,6 +1171,12 @@ public class ChatActivity extends Activity {
     /** Карточка собеседника: фото, имя, адрес и быстрые действия. */
     private void showContactCard() {
         if (debugChat) return;
+        if (groupChat) {
+            Intent gi = new Intent(this, GroupInfoActivity.class);
+            gi.putExtra("thread", threadKey);
+            startActivity(gi);
+            return;
+        }
         if (peerEmail.length() == 0) {
             new AlertDialog.Builder(this)
                     .setTitle(peerName)
@@ -1216,6 +1337,7 @@ public class ChatActivity extends Activity {
     }
 
     private void renderThread() {
+        if (groupChat) applyPeerName();
         List<MailMessage> msgs = db.thread(threadKey);
         if (chatEmpty != null) chatEmpty.setVisibility(msgs.isEmpty() ? View.VISIBLE : View.GONE);
         Map<Long, List<AttachmentInfo>> map = new HashMap<Long, List<AttachmentInfo>>();
@@ -1229,6 +1351,7 @@ public class ChatActivity extends Activity {
         adapter.setSearchNeedle(searchWord);
         adapter.setHighlight(0);
         adapter.setReadMark(readMark);
+        adapter.setReactions(db.reactions(threadKey));
         adapter.setMessages(msgs, map, newMark);
         list.post(new Runnable() {
             @Override
@@ -2915,6 +3038,9 @@ public class ChatActivity extends Activity {
         final java.util.ArrayList<String> labels = new java.util.ArrayList<String>();
         final java.util.ArrayList<Integer> ids = new java.util.ArrayList<Integer>();
         labels.add(L.t("Ответить")); ids.add(0);
+        if (m.msgid != null && m.msgid.length() > 0) {
+            labels.add(L.t("Реакция")); ids.add(8);
+        }
         labels.add(L.t("Переслать")); ids.add(1);
         labels.add(L.t("Копировать текст")); ids.add(2);
         labels.add(L.t("Выделить и копировать")); ids.add(6);
@@ -2956,6 +3082,9 @@ public class ChatActivity extends Activity {
                         case 7:
                             openViewer(m, true);
                             break;
+                        case 8:
+                            showReactionPicker(m);
+                            break;
                     }
                 })
                 .setNegativeButton(L.t("Отмена"), null)
@@ -2984,6 +3113,79 @@ public class ChatActivity extends Activity {
         startActivity(i);
     }
 
+    /** Поставить/убрать обычную эмодзи-реакцию и разослать её как служебное письмо. */
+    private void showReactionPicker(final MailMessage m) {
+        if (m.msgid == null || m.msgid.length() == 0) return;
+        final Account a = db.account(accountId);
+        if (a == null || a.email == null || a.email.trim().length() == 0) {
+            Toast.makeText(this, L.t("Сначала добавьте аккаунт"), Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final String self = a.email.trim();
+        final String current = db.reaction(threadKey, m.msgid, self);
+        final String[] emojis = {"👍", "❤️", "😂", "😮", "😢", "😡", "🎉", "👌", "🔥", "💯"};
+        final java.util.ArrayList<String> labels = new java.util.ArrayList<String>();
+        for (String e : emojis) labels.add(e);
+        if (current != null && current.length() > 0) labels.add(L.t("Убрать реакцию"));
+        new AlertDialog.Builder(this)
+                .setTitle(L.t("Реакция"))
+                .setItems(labels.toArray(new String[0]), (d, which) -> {
+                    String emoji;
+                    if (which < emojis.length) {
+                        emoji = emojis[which].equals(current) ? "" : emojis[which];
+                    } else {
+                        emoji = "";
+                    }
+                    db.setReaction(a.id, threadKey, m.msgid, self, emoji);
+                    load();
+                    sendReaction(a, m.msgid, emoji);
+                })
+                .setNegativeButton(L.t("Отмена"), null)
+                .show();
+    }
+
+    private void sendReaction(final Account a, final String target, final String emoji) {
+        final String to;
+        final String subject;
+        final String body;
+        if (groupChat) {
+            final MailGroup g = db.group(threadKey);
+            if (g == null) return;
+            to = GroupChat.join(GroupChat.recipients(db, a, g));
+            if (to.length() == 0) return;
+            subject = g.name;
+            body = GroupChat.messageBody(db, g, a, "", target, emoji);
+            new Thread(() -> {
+                try {
+                    GroupChat.sendInvites(ChatActivity.this, db, a, g, false);
+                    MailService.sendGroup(ChatActivity.this, db, a, to, subject, body, null, 1,
+                            threadKey, g.groupId);
+                } catch (Throwable e) {
+                    db.log(L.t("Группа"), L.t("Не удалось отправить реакцию: ") + e);
+                }
+            }).start();
+        } else {
+            String s = db.lastSubject(threadKey);
+            if (s == null || s.trim().length() == 0) {
+                subject = L.t("Без темы");
+            } else if (!s.toLowerCase().startsWith("re:")) {
+                subject = "Re: " + s;
+            } else {
+                subject = s;
+            }
+            to = peerEmail;
+            body = GroupChat.reactionBody(target, emoji);
+            new Thread(() -> {
+                try {
+                    MailService.send(ChatActivity.this, db, a, to, subject, body,
+                            (java.util.List<java.io.File>) null, "", "", 1);
+                } catch (Throwable e) {
+                    db.log(L.t("Реакция"), L.t("Не удалось отправить реакцию: ") + e);
+                }
+            }).start();
+        }
+    }
+
     private void confirmDelete(final MailMessage m) {
         new AlertDialog.Builder(this)
                 .setTitle(L.t("Удалить сообщение?"))
@@ -2998,7 +3200,7 @@ public class ChatActivity extends Activity {
 
     private void send() {
         if (debugChat || holdRecording) return;
-        if (peerEmail.length() == 0) {
+        if (!groupChat && peerEmail.length() == 0) {
             Toast.makeText(this, L.t("Нет адреса получателя"), Toast.LENGTH_SHORT).show();
             return;
         }
@@ -3026,18 +3228,34 @@ public class ChatActivity extends Activity {
             acc = all.get(0);
         }
         accountId = acc.id;
-        String subject = db.lastSubject(threadKey);
-        if (subject == null || subject.trim().isEmpty()) {
-            subject = L.t("Без темы");
-        } else if (!subject.toLowerCase().startsWith("re:")) {
-            subject = "Re: " + subject;
+        String subject;
+        if (groupChat) {
+            group = db.group(threadKey);
+            if (group == null) {
+                Toast.makeText(this, L.t("Групповой чат не настроен"), Toast.LENGTH_SHORT).show();
+                return;
+            }
+            subject = group.name == null || group.name.trim().length() == 0
+                    ? L.t("Группа") : group.name;
+        } else {
+            subject = db.lastSubject(threadKey);
+            if (subject == null || subject.trim().isEmpty()) {
+                subject = L.t("Без темы");
+            } else if (!subject.toLowerCase().startsWith("re:")) {
+                subject = "Re: " + subject;
+            }
         }
 
         final Account fAcc = acc;
         final String fSubject = subject;
         final String fText = text;
         final List<File> fAtts = new ArrayList<File>(pendingAttach);
-        final String fTo = peerEmail;
+        final String fTo = groupChat ? GroupChat.join(GroupChat.recipients(db, acc, group)) : peerEmail;
+        if (groupChat && fTo.trim().length() == 0) {
+            Toast.makeText(this, L.t("В чате нет участников"), Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final MailGroup fGroup = group;
         final String qAuthor;
         final String qText;
         if (replyMsg != null) {
@@ -3048,6 +3266,8 @@ public class ChatActivity extends Activity {
             qAuthor = "";
             qText = "";
         }
+        final String fGroupBody = groupChat
+                ? GroupChat.messageBody(db, group, acc, text, null, null, qAuthor, qText) : "";
 
         // Шифрованные вложения после base64 «толстеют» на треть, а сервер режет
         // письмо по своему лимиту (25 МБ mail.ru/gmail/yandex, 20 МБ outlook).
@@ -3081,7 +3301,7 @@ public class ChatActivity extends Activity {
         loc.uid = -(System.currentTimeMillis());
         loc.threadKey = threadKey;
         loc.peerName = peerName;
-        loc.peerEmail = fTo;
+        loc.peerEmail = groupChat ? acc.email : fTo;
         loc.subject = fSubject;
         loc.date = System.currentTimeMillis();
         String body;
@@ -3135,8 +3355,15 @@ public class ChatActivity extends Activity {
 
         new Thread(() -> {
             try {
-                final String msgid = MailService.send(ChatActivity.this, db, fAcc, fTo, fSubject,
-                        fText, fAtts, qAuthor, qText, localId);
+                final String msgid;
+                if (groupChat) {
+                    GroupChat.sendInvites(ChatActivity.this, db, fAcc, fGroup, false);
+                    msgid = MailService.sendGroup(ChatActivity.this, db, fAcc, fTo, fSubject,
+                            fGroupBody, fAtts, localId, threadKey, fGroup.groupId);
+                } else {
+                    msgid = MailService.send(ChatActivity.this, db, fAcc, fTo, fSubject,
+                            fText, fAtts, qAuthor, qText, localId);
+                }
                 ui.post(() -> {
                     db.finishSend(localId, msgid, MailMessage.ST_SENT);
                     load();

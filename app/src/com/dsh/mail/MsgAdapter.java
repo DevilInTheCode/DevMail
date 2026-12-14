@@ -64,13 +64,20 @@ public class MsgAdapter extends BaseAdapter {
         void onLongPress(MailMessage m);
     }
 
+    /** Тап по уже поставленной реакции: открыть выбор эмодзи. */
+    public interface OnReaction {
+        void onReaction(MailMessage m);
+    }
+
     private final Context ctx;
     private final List<Row> rows = new ArrayList<Row>();
     private OnAttach onAttach;
     private OnFile onFile;
     private OnVideo onVideo;
     private OnLongPress onLongPress;
+    private OnReaction onReaction;
     private Map<Long, List<AttachmentInfo>> atts = new HashMap<Long, List<AttachmentInfo>>();
+    private Map<String, List<Reaction>> reactions = new HashMap<String, List<Reaction>>();
     private final Set<Long> downloading = new HashSet<Long>();
     private final Map<Long, Integer> downloadPercent = new HashMap<Long, Integer>();
     private long highlightId;
@@ -97,6 +104,14 @@ public class MsgAdapter extends BaseAdapter {
 
     public void setOnLongPress(OnLongPress l) {
         onLongPress = l;
+    }
+
+    public void setOnReaction(OnReaction l) {
+        onReaction = l;
+    }
+
+    public void setReactions(Map<String, List<Reaction>> map) {
+        reactions = map == null ? new HashMap<String, List<Reaction>>() : map;
     }
 
     private int dp(float v) {
@@ -634,6 +649,17 @@ public class MsgAdapter extends BaseAdapter {
         }
         View bubbleView = v.findViewById(R.id.bubble);
         bubbleView.setBackground(ctx.getResources().getDrawable(bubbleBg, ctx.getTheme()));
+        TextView sender = (TextView) v.findViewById(R.id.sender);
+        if (sender != null) {
+            if (!out && m.isGroup()) {
+                String who = m.peerName != null && m.peerName.trim().length() > 0
+                        ? m.peerName : m.peerEmail;
+                sender.setText(who);
+                sender.setVisibility(who == null || who.length() == 0 ? View.GONE : View.VISIBLE);
+            } else {
+                sender.setVisibility(View.GONE);
+            }
+        }
         // Полоса идёт по краю экрана и объединяет соседние пузыри одного автора.
         // У входящих она слева, у моих — справа; дата/разделитель разрывают группу.
         boolean prevSame = sameSide(position - 1, out);
@@ -711,6 +737,26 @@ public class MsgAdapter extends BaseAdapter {
                 state.setTextColor(0xFFFF5252);
             } else {
                 state.setTextColor(Ui.attr(ctx, R.attr.c_text2));
+            }
+        }
+        TextView reactionsView = (TextView) v.findViewById(R.id.reactions);
+        if (reactionsView != null) {
+            List<Reaction> rs = m.msgid == null || m.msgid.length() == 0
+                    ? null : reactions.get(m.msgid);
+            if (rs == null || rs.isEmpty()) {
+                reactionsView.setVisibility(View.GONE);
+            } else {
+                StringBuilder sb = new StringBuilder();
+                for (Reaction rr : rs) {
+                    if (rr == null || rr.emoji == null || rr.emoji.length() == 0) continue;
+                    if (sb.length() > 0) sb.append(' ');
+                    sb.append(rr.emoji);
+                }
+                reactionsView.setText(sb.toString());
+                reactionsView.setVisibility(sb.length() == 0 ? View.GONE : View.VISIBLE);
+                reactionsView.setOnClickListener(x -> {
+                    if (onReaction != null) onReaction.onReaction(m);
+                });
             }
         }
         return v;

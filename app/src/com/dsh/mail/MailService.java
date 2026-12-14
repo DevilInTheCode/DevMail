@@ -552,6 +552,13 @@ public final class MailService {
         } catch (Exception ignored) {
         }
 
+        String groupHeader = hdr(src, "Chat-Group-ID").trim();
+        MailGroup headerGroup = groupHeader.length() > 0
+                ? db.groupByGroupId(a.id, groupHeader) : null;
+        String groupThread0 = groupHeader.length() > 0
+                ? (headerGroup != null ? headerGroup.threadKey
+                : GroupChat.threadKey(a.id, groupHeader)) : null;
+
         Address[] fromArr = null;
         try {
             fromArr = src.getFrom();
@@ -616,6 +623,7 @@ public final class MailService {
         }
         // Групповые адреса вида "hidden-recipients": ; — не адрес.
         boolean knownPeer = peerEmail.indexOf('@') > 0 || validLocalPeer(peerEmail);
+        if (groupThread0 != null) knownPeer = true;
         if (!knownPeer) {
             peerEmail = "";
             peerName = "";
@@ -630,8 +638,9 @@ public final class MailService {
             Log.w(TAG, "walk: " + e);
         }
 
-        String msgThread = knownPeer ? a.id + "|" + peerEmail.toLowerCase(Locale.ROOT)
-                : a.id + (outgoing ? "|?out" : "|?in");
+        String msgThread = groupThread0 != null ? groupThread0
+                : (knownPeer ? a.id + "|" + peerEmail.toLowerCase(Locale.ROOT)
+                : a.id + (outgoing ? "|?out" : "|?in"));
         String chatKey = db.chatKey(msgThread);
         // Зашифрованные вложения приходят как file_<uuid>.bin; имя файла лежит
         // внутри контейнера. Достаём его для показа уже сейчас (без проверки
@@ -737,6 +746,107 @@ public final class MailService {
             }
         }
 
+        // Групповые письма: заголовок Chat-Group-ID уже дал ветку группы.
+        // Внутри шифрованного тела — состав, имя и текст/реакция.
+        String groupQuoteAuthor = "";
+        String groupQuoteText = "";
+        if (groupHeader.length() > 0) {
+            GroupChat.GroupMessage gm = GroupChat.parseMessage(body);
+            if (gm == null) {
+                if (chatKey != null && enc) {
+                    // Ключ есть, а конверт не разобрался — это не текст чата.
+                    log(db, quiet, L.t("Группа"), L.t("Нераспознанное групповое письмо") + " "
+                            + a.email + " #" + uid);
+                    return true;
+                }
+                // Ключа ещё нет: оставляем письмо зашифрованным в базе.
+                // После приглашения retryGroupPending разберёт его.
+            } else if (!enc || chatKey == null || !db.encEnabled(msgThread)) {
+                log(db, quiet, L.t("Группа"), L.t("Нераспознанное групповое письмо") + " "
+                        + a.email + " #" + uid);
+                return true;
+            } else {
+                String gt = GroupChat.threadKey(a.id, gm.groupId);
+                msgThread = gt;
+                MailGroup g = db.group(gt);
+                if (g == null) {
+                    db.saveGroup(gt, a.id, gm.groupId, gm.name);
+                    g = db.group(gt);
+                } else if (gm.name != null && gm.name.length() > 0) {
+                    db.renameGroup(gt, gm.name);
+                }
+                if (gm.members != null && !gm.members.isEmpty()) {
+                    db.addGroupMembers(gt, gm.members);
+                }
+                java.util.List<MailGroup.Member> meList = new ArrayList<MailGroup.Member>();
+                meList.add(new MailGroup.Member(a.email, a.title(), true));
+                db.addGroupMembers(gt, meList);
+                if (gm.sender.length() > 0) peerEmail = gm.sender;
+                if (gm.senderName.length() > 0) peerName = gm.senderName;
+                else if (peerName.length() == 0) peerName = peerEmail;
+                if (subject == null || subject.trim().length() == 0) {
+                    subject = gm.name == null ? L.t("Группа") : gm.name;
+                }
+                if (gm.reactionTarget.length() > 0) {
+                    db.setReaction(a.id, gt, gm.reactionTarget, peerEmail, gm.reactionEmoji);
+                    return true;
+                }
+                groupQuoteAuthor = gm.quoteAuthor == null ? "" : gm.quoteAuthor;
+                groupQuoteText = gm.quoteText == null ? "" : gm.quoteText;
+                body = gm.text == null ? "" : gm.text;
+                if (body.length() == 0 && atts.isEmpty()) {
+                    // Служебное обновление состава/названия — не показываем пузырь.
+                    return true;
+                }
+            }
+        }
+
+        // Приглашение в группу приходит по обычному зашифрованному диалогу.
+        if (GroupChat.isInvite(body)) {
+            if (enc && chatKey != null && db.encEnabled(msgThread)) {
+                GroupChat.Invite inv = GroupChat.parseInvite(body);
+                if (inv != null) {
+                    String gt = GroupChat.threadKey(a.id, inv.groupId);
+                    db.saveGroup(gt, a.id, inv.groupId, inv.name);
+                    db.setChatKey(gt, inv.key, true);
+                    if (inv.mb != null && inv.mb.length() >= 12
+                            && inv.me != null && inv.me.length() >= 12
+                            && !inv.mb.equals(inv.me)) {
+                        db.setChatMarkers(gt, inv.mb, inv.me);
+                    } else {
+                        db.ensureMarkers(gt);
+                    }
+                    if (inv.maskDict >= 1 && inv.maskDict <= Mask.IDS.length
+                            && Mask.validSeed(inv.maskSeed)) {
+                        db.setMask(gt, inv.maskDict, inv.maskSeed);
+                    } else {
+                        db.setMask(gt, 0, null);
+                    }
+                    java.util.List<MailGroup.Member> list =
+                            new ArrayList<MailGroup.Member>();
+                    for (MailGroup.Member im : inv.members) {
+                        if (im != null) list.add(new MailGroup.Member(im.email, im.name, true));
+                    }
+                    list.add(new MailGroup.Member(a.email, a.title(), true));
+                    list.add(new MailGroup.Member(peerEmail, peerName, true));
+                    db.addGroupMembers(gt, list);
+                    retryGroupPending(db, a, gt, inv.key);
+                    AttachStore.repairNames(ctx, db, gt, inv.key);
+                }
+            }
+            return true;
+        }
+
+        // Реакция в обычном диалоге (в группе она приходит внутри GROUP-конверта).
+        if (GroupChat.isDirectReaction(body)) {
+            GroupChat.DirectReaction r = GroupChat.parseDirectReaction(body);
+            if (r != null) {
+                String reactor = outgoing ? a.email : peerEmail;
+                db.setReaction(a.id, msgThread, r.target, reactor, r.emoji);
+            }
+            return true;
+        }
+
         String snippet = body.replace('\n', ' ').replace('\r', ' ').replaceAll("\\s+", " ");
         if (snippet.length() > 120) snippet = snippet.substring(0, 120) + "…";
 
@@ -793,6 +903,8 @@ public final class MailService {
         mm.peerName = peerName;
         mm.peerEmail = peerEmail;
         mm.subject = subject;
+        mm.quoteAuthor = groupQuoteAuthor;
+        mm.quoteText = groupQuoteText;
         mm.date = date;
         mm.snippet = snippet;
         mm.body = body;
@@ -834,7 +946,10 @@ public final class MailService {
         // Сервер (особенно Gmail) может переписать Message-ID, поэтому склеиваем
         // не по нему, а по аккаунту, ветке, теме и времени: иначе в чате два пузыря.
         if (outgoing) {
-            long localId = db.findLocalSent(a.id, mm.threadKey, subject, date);
+            long localId = db.findLocalSentByMsgid(a.id, mm.threadKey, mm.msgid);
+            if (localId <= 0) {
+                localId = db.findLocalSent(a.id, mm.threadKey, subject, date);
+            }
             if (localId > 0) {
                 db.adoptSent(localId, folder, uid, mm.msgid, date, rawPath);
                 db.markDelivered(mm.msgid);
@@ -1128,6 +1243,58 @@ public final class MailService {
         return HtmlText.text(html);
     }
 
+    /**
+     * После получения приглашения расшифровываем групповые письма, которые
+     * успели прийти раньше ключа. Служебные (без текста) и реакции убираем.
+     */
+    private static void retryGroupPending(Db db, Account a, String thread, String key) {
+        if (db == null || a == null || thread == null || key == null) return;
+        String[] mk = db.chatMarkers(thread);
+        String seed = db.maskSeed(thread);
+        for (MailMessage m : db.pendingEncrypted(thread)) {
+            String raw = m.encRaw;
+            if (raw == null || raw.length() == 0) continue;
+            String plain = mk == null ? E2E.decryptBlock(key, raw)
+                    : E2E.decryptBlock(key, raw, mk[0], mk[1]);
+            if (plain == null || plain.length() == 0) {
+                plain = Mask.tryDecodeHtml(key, raw);
+            }
+            if (plain == null || plain.length() == 0) {
+                plain = Mask.tryDecode(key, seed, raw);
+            }
+            if (plain == null || plain.length() == 0) continue;
+            GroupChat.GroupMessage gm = GroupChat.parseMessage(plain);
+            if (gm == null) continue;
+            if (gm.members != null && !gm.members.isEmpty()) {
+                db.addGroupMembers(thread, gm.members);
+            }
+            if (gm.name != null && gm.name.length() > 0) db.renameGroup(thread, gm.name);
+            java.util.List<MailGroup.Member> me = new ArrayList<MailGroup.Member>();
+            me.add(new MailGroup.Member(a.email, a.title(), true));
+            db.addGroupMembers(thread, me);
+            String sender = gm.sender == null || gm.sender.length() == 0
+                    ? m.peerEmail : gm.sender;
+            String senderName = gm.senderName == null || gm.senderName.length() == 0
+                    ? m.peerName : gm.senderName;
+            if (gm.reactionTarget != null && gm.reactionTarget.length() > 0) {
+                db.setReaction(a.id, thread, gm.reactionTarget, sender, gm.reactionEmoji);
+                db.deleteMessage(m.id);
+                continue;
+            }
+            String body = gm.text == null ? "" : gm.text;
+            if (body.length() == 0 && !m.hasAttach) {
+                db.deleteMessage(m.id);
+                continue;
+            }
+            String snip = body.replace('\n', ' ').replace('\r', ' ')
+                    .replaceAll("\\s+", " ").trim();
+            if (snip.length() > 120) snip = snip.substring(0, 120) + "…";
+            db.updateGroupDecrypted(m.id, body, snip, senderName, sender,
+                    gm.name == null || gm.name.length() == 0 ? m.subject : gm.name,
+                    gm.quoteAuthor, gm.quoteText);
+        }
+    }
+
     // ---------------- отправка ----------------
 
     public static void send(Context ctx, Db db, Account a, String to, String subject, String body,
@@ -1150,6 +1317,33 @@ public final class MailService {
     /** То же, но с несколькими вложениями (например, «Поделиться» из галереи). */
     public static String send(Context ctx, Db db, Account a, String to, String subject, String body,
                               List<File> attach, String quoteAuthor, String quoteText, long localId) throws Exception {
+        return sendInternal(ctx, db, a, to, subject, body, attach, quoteAuthor, quoteText,
+                localId, null, null);
+    }
+
+    /**
+     * Групповое письмо: шифруется общим ключом группы, несёт Chat-Group-ID.
+     * Получатели — несколько адресов в To; копия у отправителя уже создана
+     * вызывающим кодом (localId>0).
+     */
+    public static String sendGroup(Context ctx, Db db, Account a, String to, String subject,
+                                   String body, List<File> attach, long localId,
+                                   String cryptThread, String groupId) throws Exception {
+        if (cryptThread == null || cryptThread.length() == 0) {
+            throw new Exception(L.t("Групповой чат не настроен"));
+        }
+        if (db.chatKey(cryptThread) == null || !db.encEnabled(cryptThread)) {
+            throw new Exception(L.t("Нет общего ключа группы"));
+        }
+        String groupThread = cryptThread;
+        return sendInternal(ctx, db, a, to, subject, body, attach, "", "", localId,
+                groupThread, groupId);
+    }
+
+    private static String sendInternal(Context ctx, Db db, Account a, String to, String subject,
+                                       String body, List<File> attach, String quoteAuthor,
+                                       String quoteText, long localId, String cryptThread,
+                                       String groupId) throws Exception {
         List<File> files = attach == null ? new ArrayList<File>() : attach;
         if (a.smtpHost == null || a.smtpHost.trim().isEmpty()) throw new Exception(L.t("не задан SMTP-сервер"));
         String text = body == null ? "" : body;
@@ -1172,7 +1366,8 @@ public final class MailService {
         int ltKey = peerForKey.lastIndexOf('<');
         int gtKey = peerForKey.lastIndexOf('>');
         if (ltKey >= 0 && gtKey > ltKey) peerForKey = peerForKey.substring(ltKey + 1, gtKey).trim();
-        String threadForKey = a.id + "|" + peerForKey.toLowerCase(java.util.Locale.ROOT);
+        String threadForKey = cryptThread != null ? cryptThread
+                : a.id + "|" + peerForKey.toLowerCase(java.util.Locale.ROOT);
         String cryptKey = db.chatKey(threadForKey);
         boolean enc = false;
         boolean htmlWire = false;
@@ -1242,6 +1437,10 @@ public final class MailService {
         m.setSubject(subject == null ? "" : subject, "UTF-8");
         m.setSentDate(new Date());
         m.setHeader("Message-ID", msgid);
+        if (groupId != null && groupId.length() > 0) {
+            m.setHeader("Chat-Version", "1.0");
+            m.setHeader("Chat-Group-ID", groupId);
+        }
 
         if (!wireFiles.isEmpty()) {
             MimeBodyPart textPart = new MimeBodyPart();
@@ -1321,7 +1520,7 @@ public final class MailService {
             }
         }
 
-        if (localId <= 0) {
+        if (localId <= 0 && groupId == null) {
             try {
                 insertSent(ctx, db, a, to, subject, text, quoteAuthor, quoteText, files, msgid, enc);
             } catch (Exception e) {

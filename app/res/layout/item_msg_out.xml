@@ -21,6 +21,19 @@
         android:paddingTop="8dp"
         android:paddingBottom="5dp">
 
+        <TextView
+            android:id="@+id/sender"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="2dp"
+            android:singleLine="true"
+            android:ellipsize="end"
+            android:maxWidth="240dp"
+            android:textSize="12sp"
+            android:textStyle="bold"
+            android:textColor="?attr/c_accent"
+            android:visibility="gone" />
+
         <LinearLayout
             android:id="@+id/quoteBox"
             android:layout_width="wrap_content"
@@ -108,6 +121,20 @@
                 android:textStyle="bold"
                 android:textColor="?attr/c_text2"
                 android:visibility="gone" />
+        <TextView
+            android:id="@+id/reactions"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="5dp"
+            android:paddingLeft="8dp"
+            android:paddingRight="8dp"
+            android:paddingTop="3dp"
+            android:paddingBottom="3dp"
+            android:background="@drawable/quote_bg"
+            android:textSize="13sp"
+            android:textColor="?attr/c_text"
+            android:visibility="gone" />
+
         </LinearLayout>
     </LinearLayout>
 </LinearLayout>

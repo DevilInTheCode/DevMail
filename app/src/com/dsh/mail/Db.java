@@ -15,7 +15,7 @@ import java.util.Map;
 public class Db extends SQLiteOpenHelper {
 
     private static final String NAME = "mail.db";
-    private static final int VERSION = 18;
+    private static final int VERSION = 19;
 
     private final Context appCtx;
 
@@ -53,10 +53,37 @@ public class Db extends SQLiteOpenHelper {
         d.execSQL("CREATE TABLE crypto (thread_key TEXT PRIMARY KEY, key TEXT, peer_email TEXT,"
                 + " enabled INTEGER DEFAULT 1, mb TEXT, me TEXT, mask_dict INTEGER DEFAULT 0,"
                 + " mask_seed TEXT)");
+        d.execSQL("CREATE TABLE groups (thread_key TEXT PRIMARY KEY, account_id INTEGER,"
+                + " group_id TEXT, name TEXT, created INTEGER)");
+        d.execSQL("CREATE TABLE group_members (thread_key TEXT, email TEXT, name TEXT,"
+                + " invited INTEGER DEFAULT 0, added INTEGER, PRIMARY KEY(thread_key, email))");
+        d.execSQL("CREATE TABLE reactions (thread_key TEXT, account_id INTEGER, target_msgid TEXT,"
+                + " reactor TEXT, emoji TEXT, ts INTEGER, PRIMARY KEY(thread_key, target_msgid, reactor))");
     }
 
     @Override
     public void onUpgrade(SQLiteDatabase d, int oldV, int newV) {
+        if (oldV < 19) {
+            // Групповые чаты и реакции. Ключ группы хранится в crypto под
+            // отдельным thread_key; здесь — только состав и название.
+            try {
+                d.execSQL("CREATE TABLE IF NOT EXISTS groups (thread_key TEXT PRIMARY KEY,"
+                        + " account_id INTEGER, group_id TEXT, name TEXT, created INTEGER)");
+            } catch (Exception ignored) {
+            }
+            try {
+                d.execSQL("CREATE TABLE IF NOT EXISTS group_members (thread_key TEXT, email TEXT,"
+                        + " name TEXT, invited INTEGER DEFAULT 0, added INTEGER,"
+                        + " PRIMARY KEY(thread_key, email))");
+            } catch (Exception ignored) {
+            }
+            try {
+                d.execSQL("CREATE TABLE IF NOT EXISTS reactions (thread_key TEXT, account_id INTEGER,"
+                        + " target_msgid TEXT, reactor TEXT, emoji TEXT, ts INTEGER,"
+                        + " PRIMARY KEY(thread_key, target_msgid, reactor))");
+            } catch (Exception ignored) {
+            }
+        }
         if (oldV < 18) {
             // Маскировка шифрованных писем под обычные фразы: набор слов и
             // seed перемешивания словаря живут в строке ключа диалога.
@@ -516,6 +543,22 @@ public class Db extends SQLiteOpenHelper {
      * Нужна, чтобы синхронизация «Отправленных» не создавала второй пузырь:
      * Gmail, например, переписывает Message-ID, и по нему копии не склеить.
      */
+    /** Та же локальная копия, но точное совпадение Message-ID (если сервер его сохранил). */
+    public long findLocalSentByMsgid(long accountId, String threadKey, String msgid) {
+        if (threadKey == null || msgid == null || msgid.trim().length() == 0) return 0;
+        Cursor c = getReadableDatabase().rawQuery(
+                "SELECT id FROM messages WHERE account_id=? AND outgoing=1 AND uid<0"
+                        + " AND folder=? AND thread_key=? AND msgid=? LIMIT 1",
+                new String[]{String.valueOf(accountId), "SENT", threadKey, msgid.trim()});
+        try {
+            if (c.moveToFirst()) return c.getLong(0);
+        } catch (Exception ignored) {
+        } finally {
+            c.close();
+        }
+        return 0;
+    }
+
     public long findLocalSent(long accountId, String threadKey, String subject, long date) {
         if (threadKey == null || threadKey.length() == 0) return 0;
         Cursor c = getReadableDatabase().rawQuery(
@@ -612,6 +655,55 @@ public class Db extends SQLiteOpenHelper {
         return m;
     }
 
+    /** Письма чата, которые ждут ключ (не расшифрованы). */
+    public List<MailMessage> pendingEncrypted(String threadKey) {
+        List<MailMessage> out = new ArrayList<MailMessage>();
+        if (threadKey == null) return out;
+        Cursor c = getReadableDatabase().rawQuery(
+                "SELECT id, enc_raw, peer_name, peer_email, subject, has_attach"
+                        + " FROM messages WHERE thread_key=? AND enc_raw IS NOT NULL"
+                        + " AND enc_raw<>''", new String[]{threadKey});
+        try {
+            while (c.moveToNext()) {
+                MailMessage m = new MailMessage();
+                m.id = c.getLong(0);
+                m.encRaw = c.getString(1) == null ? "" : c.getString(1);
+                m.peerName = c.getString(2) == null ? "" : c.getString(2);
+                m.peerEmail = c.getString(3) == null ? "" : c.getString(3);
+                m.subject = c.getString(4) == null ? "" : c.getString(4);
+                m.hasAttach = c.getInt(5) == 1;
+                m.threadKey = threadKey;
+                out.add(m);
+            }
+        } catch (Exception ignored) {
+        } finally {
+            c.close();
+        }
+        return out;
+    }
+
+    /** Письмо группы расшифровалось после приглашения. */
+    public void updateGroupDecrypted(long id, String body, String snippet,
+                                     String peerName, String peerEmail, String subject,
+                                     String quoteAuthor, String quoteText) {
+        ContentValues v = new ContentValues();
+        v.put("body", body == null ? "" : body);
+        v.put("snippet", snippet == null ? "" : snippet);
+        v.put("peer_name", peerName == null ? "" : peerName);
+        v.put("peer_email", peerEmail == null ? "" : peerEmail);
+        v.put("subject", subject == null ? "" : subject);
+        v.put("quote_author", quoteAuthor == null ? "" : quoteAuthor);
+        v.put("quote_text", quoteText == null ? "" : quoteText);
+        v.put("enc", 1);
+        v.putNull("enc_raw");
+        v.put("html", "");
+        try {
+            getWritableDatabase().update("messages", v, "id=?",
+                    new String[]{String.valueOf(id)});
+        } catch (Exception ignored) {
+        }
+    }
+
     public static final String DEBUG_THREAD = "debug";
 
     private static long logUid;
@@ -684,13 +776,254 @@ public class Db extends SQLiteOpenHelper {
             + " WHERE m.date = (SELECT MAX(y.date) FROM messages y WHERE y.thread_key=m.thread_key)"
             + " AND m.thread_key NOT IN (SELECT dc.thread_key FROM deleted_chats dc WHERE dc.ts >= m.date)";
 
+    // ---------- групповые чаты и реакции ----------
+
+    public MailGroup group(String threadKey) {
+        if (threadKey == null || threadKey.length() == 0) return null;
+        Cursor c = getReadableDatabase().rawQuery(
+                "SELECT account_id, group_id, name, created FROM groups WHERE thread_key=?",
+                new String[]{threadKey});
+        try {
+            if (c.moveToFirst()) {
+                MailGroup g = new MailGroup();
+                g.accountId = c.getLong(0);
+                g.groupId = c.getString(1);
+                g.name = c.getString(2);
+                g.created = c.getLong(3);
+                g.threadKey = threadKey;
+                g.members = groupMemberCount(threadKey);
+                if (g.groupId == null) g.groupId = "";
+                if (g.name == null) g.name = "";
+                return g;
+            }
+        } catch (Exception ignored) {
+        } finally {
+            c.close();
+        }
+        return null;
+    }
+
+    public MailGroup groupByGroupId(long accountId, String groupId) {
+        if (groupId == null || groupId.length() == 0) return null;
+        Cursor c = getReadableDatabase().rawQuery(
+                "SELECT thread_key FROM groups WHERE account_id=? AND group_id=? LIMIT 1",
+                new String[]{String.valueOf(accountId), groupId});
+        try {
+            if (c.moveToFirst()) return group(c.getString(0));
+        } catch (Exception ignored) {
+        } finally {
+            c.close();
+        }
+        return null;
+    }
+
+    public List<MailGroup> groups() {
+        List<MailGroup> out = new ArrayList<MailGroup>();
+        Cursor c = getReadableDatabase().rawQuery(
+                "SELECT thread_key FROM groups ORDER BY created DESC", null);
+        try {
+            while (c.moveToNext()) {
+                MailGroup g = group(c.getString(0));
+                if (g != null) out.add(g);
+            }
+        } catch (Exception ignored) {
+        } finally {
+            c.close();
+        }
+        return out;
+    }
+
+    private Map<String, MailGroup> groupsByThread() {
+        Map<String, MailGroup> out = new HashMap<String, MailGroup>();
+        for (MailGroup g : groups()) out.put(g.threadKey, g);
+        return out;
+    }
+
+    public void saveGroup(String threadKey, long accountId, String groupId, String name) {
+        if (threadKey == null || threadKey.length() == 0 || groupId == null
+                || groupId.length() == 0) return;
+        ContentValues v = new ContentValues();
+        v.put("thread_key", threadKey);
+        v.put("account_id", accountId);
+        v.put("group_id", groupId);
+        v.put("name", name == null ? "" : name);
+        v.put("created", System.currentTimeMillis());
+        try {
+            getWritableDatabase().insertWithOnConflict("groups", null, v,
+                    SQLiteDatabase.CONFLICT_REPLACE);
+        } catch (Exception ignored) {
+        }
+    }
+
+    public void renameGroup(String threadKey, String name) {
+        if (threadKey == null || name == null) return;
+        try {
+            getWritableDatabase().execSQL("UPDATE groups SET name=? WHERE thread_key=?",
+                    new Object[]{name, threadKey});
+        } catch (Exception ignored) {
+        }
+    }
+
+    public void setGroupMembers(String threadKey, List<MailGroup.Member> members) {
+        if (threadKey == null) return;
+        try {
+            getWritableDatabase().delete("group_members", "thread_key=?",
+                    new String[]{threadKey});
+        } catch (Exception ignored) {
+        }
+        addGroupMembers(threadKey, members);
+    }
+
+    public void addGroupMembers(String threadKey, List<MailGroup.Member> members) {
+        if (threadKey == null || members == null) return;
+        for (MailGroup.Member m : members) {
+            if (m == null || m.email == null || m.email.trim().length() == 0) continue;
+            ContentValues v = new ContentValues();
+            v.put("thread_key", threadKey);
+            v.put("email", m.email.trim().toLowerCase(Locale.ROOT));
+            v.put("name", m.name == null ? "" : m.name.trim());
+            v.put("invited", m.invited ? 1 : 0);
+            v.put("added", System.currentTimeMillis());
+            try {
+                // Состав только растёт: не перетираем уже известные имена и
+                // отметку «приглашение отправлено».
+                getWritableDatabase().insertWithOnConflict("group_members", null, v,
+                        SQLiteDatabase.CONFLICT_IGNORE);
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    public List<MailGroup.Member> groupMembers(String threadKey) {
+        List<MailGroup.Member> out = new ArrayList<MailGroup.Member>();
+        if (threadKey == null) return out;
+        Cursor c = getReadableDatabase().rawQuery(
+                "SELECT email, name, invited FROM group_members WHERE thread_key=?"
+                        + " ORDER BY email", new String[]{threadKey});
+        try {
+            while (c.moveToNext()) {
+                out.add(new MailGroup.Member(c.getString(0), c.getString(1),
+                        c.getInt(2) == 1));
+            }
+        } catch (Exception ignored) {
+        } finally {
+            c.close();
+        }
+        return out;
+    }
+
+    public int groupMemberCount(String threadKey) {
+        if (threadKey == null || threadKey.length() == 0) return 0;
+        Cursor c = getReadableDatabase().rawQuery(
+                "SELECT COUNT(*) FROM group_members WHERE thread_key=?",
+                new String[]{threadKey});
+        try {
+            if (c.moveToFirst()) return c.getInt(0);
+        } catch (Exception ignored) {
+        } finally {
+            c.close();
+        }
+        return 0;
+    }
+
+    public boolean isGroupMember(String threadKey, String email) {
+        if (threadKey == null || email == null) return false;
+        Cursor c = getReadableDatabase().rawQuery(
+                "SELECT 1 FROM group_members WHERE thread_key=? AND email=? LIMIT 1",
+                new String[]{threadKey, email.trim().toLowerCase(Locale.ROOT)});
+        try {
+            return c.moveToFirst();
+        } catch (Exception ignored) {
+        } finally {
+            c.close();
+        }
+        return false;
+    }
+
+    public void markMemberInvited(String threadKey, String email) {
+        if (threadKey == null || email == null) return;
+        try {
+            getWritableDatabase().execSQL(
+                    "UPDATE group_members SET invited=1 WHERE thread_key=? AND email=?",
+                    new Object[]{threadKey, email.trim().toLowerCase(Locale.ROOT)});
+        } catch (Exception ignored) {
+        }
+    }
+
+    /** Одна реакция автора на сообщение; пустой emoji удаляет её. */
+    public void setReaction(long accountId, String threadKey, String targetMsgid,
+                            String reactor, String emoji) {
+        if (threadKey == null || targetMsgid == null || targetMsgid.length() == 0
+                || reactor == null || reactor.trim().length() == 0) return;
+        try {
+            if (emoji == null || emoji.trim().length() == 0) {
+                getWritableDatabase().delete("reactions",
+                        "thread_key=? AND target_msgid=? AND reactor=?",
+                        new String[]{threadKey, targetMsgid, reactor.trim().toLowerCase(Locale.ROOT)});
+                return;
+            }
+            ContentValues v = new ContentValues();
+            v.put("thread_key", threadKey);
+            v.put("account_id", accountId);
+            v.put("target_msgid", targetMsgid);
+            v.put("reactor", reactor.trim().toLowerCase(Locale.ROOT));
+            v.put("emoji", emoji.trim());
+            v.put("ts", System.currentTimeMillis());
+            getWritableDatabase().insertWithOnConflict("reactions", null, v,
+                    SQLiteDatabase.CONFLICT_REPLACE);
+        } catch (Exception ignored) {
+        }
+    }
+
+    public String reaction(String threadKey, String targetMsgid, String reactor) {
+        if (threadKey == null || targetMsgid == null || reactor == null) return "";
+        Cursor c = getReadableDatabase().rawQuery(
+                "SELECT emoji FROM reactions WHERE thread_key=? AND target_msgid=? AND reactor=?",
+                new String[]{threadKey, targetMsgid, reactor.trim().toLowerCase(Locale.ROOT)});
+        try {
+            if (c.moveToFirst()) return c.getString(0);
+        } catch (Exception ignored) {
+        } finally {
+            c.close();
+        }
+        return "";
+    }
+
+    public Map<String, List<Reaction>> reactions(String threadKey) {
+        Map<String, List<Reaction>> out = new HashMap<String, List<Reaction>>();
+        if (threadKey == null) return out;
+        Cursor c = getReadableDatabase().rawQuery(
+                "SELECT target_msgid, reactor, emoji, ts FROM reactions"
+                        + " WHERE thread_key=? ORDER BY ts", new String[]{threadKey});
+        try {
+            while (c.moveToNext()) {
+                Reaction r = new Reaction();
+                String target = c.getString(0);
+                r.reactor = c.getString(1);
+                r.emoji = c.getString(2);
+                r.ts = c.getLong(3);
+                if (target == null || r.emoji == null) continue;
+                List<Reaction> list = out.get(target);
+                if (list == null) {
+                    list = new ArrayList<Reaction>();
+                    out.put(target, list);
+                }
+                list.add(r);
+            }
+        } catch (Exception ignored) {
+        } finally {
+            c.close();
+        }
+        return out;
+    }
+
     public List<ChatItem> chats() {
-        return chatRows(null, null, 300);
+        return chatRows(null, null, 300, false, true);
     }
 
     /** Чаты только одного аккаунта (фильтр в SQL, чтобы лимит не съедал историю). */
     public List<ChatItem> chatsFor(long accountId) {
-        return chatRows("m.account_id=?", new String[]{String.valueOf(accountId)}, 300);
+        return chatRows("m.account_id=?", new String[]{String.valueOf(accountId)}, 300, false, true);
     }
 
     /**
@@ -760,10 +1093,15 @@ public class Db extends SQLiteOpenHelper {
     }
 
     private List<ChatItem> chatRows(String cond, String[] args, int limit) {
-        return chatRows(cond, args, limit, false);
+        return chatRows(cond, args, limit, false, false);
     }
 
     private List<ChatItem> chatRows(String cond, String[] args, int limit, boolean keepBlocked) {
+        return chatRows(cond, args, limit, keepBlocked, false);
+    }
+
+    private List<ChatItem> chatRows(String cond, String[] args, int limit, boolean keepBlocked,
+                                    boolean emptyGroups) {
         List<ChatItem> out = new ArrayList<ChatItem>();
         String sql = CHAT_SELECT + (cond == null || cond.length() == 0 ? "" : " AND " + cond)
                 + " GROUP BY m.thread_key ORDER BY (m.thread_key='debug') DESC, m.date DESC LIMIT " + limit;
@@ -798,7 +1136,16 @@ public class Db extends SQLiteOpenHelper {
         out.addAll(clearedRows(accFilter));
         Map<String, String> aliases = chatNames();
         Map<String, int[]> flags = chatFlags();
+        Map<String, MailGroup> groups = groupsByThread();
         for (ChatItem it : out) {
+            MailGroup g = groups.get(it.threadKey);
+            if (g != null) {
+                it.group = true;
+                it.groupId = g.groupId;
+                it.email = "";
+                it.members = g.members;
+                it.name = g.name;
+            }
             String alias = aliases.get(it.threadKey);
             if (alias != null && alias.trim().length() > 0) it.name = alias;
             else if (DEBUG_THREAD.equals(it.threadKey)) it.name = L.t("Журнал отладки");
@@ -810,6 +1157,28 @@ public class Db extends SQLiteOpenHelper {
             if (it.name == null || it.name.trim().length() == 0) {
                 it.name = fallbackName(it.threadKey);
             }
+        }
+        // Группа без единого письма всё равно должна быть в списке: иначе
+        // созданный чат пропадает сразу после выхода из него.
+        java.util.Set<String> present = new java.util.HashSet<String>();
+        for (ChatItem it : out) present.add(it.threadKey);
+        if (emptyGroups) for (MailGroup g : groups.values()) {
+            if (g == null || present.contains(g.threadKey)) continue;
+            if (accFilter != null && g.accountId != accFilter) continue;
+            ChatItem it = new ChatItem();
+            it.threadKey = g.threadKey;
+            it.name = g.name == null || g.name.trim().length() == 0 ? L.t("Группа") : g.name;
+            it.email = "";
+            it.group = true;
+            it.groupId = g.groupId;
+            it.members = g.members;
+            it.accountId = g.accountId;
+            it.date = g.created;
+            it.snippet = L.t("Чат создан");
+            it.enc = chatKey(g.threadKey) != null && encEnabled(g.threadKey);
+            int pos = 0;
+            while (pos < out.size() && out.get(pos).date >= g.created) pos++;
+            out.add(pos, it);
         }
         java.util.Set<String> blocked = blockedThreads();
         if (!keepBlocked && !blocked.isEmpty()) {
@@ -825,6 +1194,7 @@ public class Db extends SQLiteOpenHelper {
         if (threadKey == null) return L.t("Без имени");
         if (threadKey.endsWith("|?in")) return L.t("Неизвестный отправитель");
         if (threadKey.endsWith("|?out")) return L.t("Скрытые получатели");
+        if (threadKey.indexOf("|group:") > 0) return L.t("Группа");
         return L.t("Без имени");
     }
 
@@ -925,6 +1295,7 @@ public class Db extends SQLiteOpenHelper {
         String needle = norm(s);
         if (needle == null || needle.length() == 0) return out;
         java.util.Set<String> blocked = blockedThreads();
+        Map<String, MailGroup> groups = groupsByThread();
         Cursor c = getReadableDatabase().rawQuery(
                 "SELECT id, thread_key, peer_name, peer_email, subject, snippet, body, date,"
                         + " account_id FROM messages ORDER BY date DESC", null);
@@ -975,6 +1346,15 @@ public class Db extends SQLiteOpenHelper {
                 it.snippet = display;
                 it.date = c.getLong(7);
                 it.accountId = c.getLong(8);
+                MailGroup g = groups.get(threadKey);
+                if (g != null) {
+                    it.group = true;
+                    it.groupId = g.groupId;
+                    it.name = g.name == null || g.name.trim().length() == 0
+                            ? fallbackName(threadKey) : g.name;
+                    it.email = "";
+                    it.members = g.members;
+                }
                 it.hlStart = hlStart;
                 it.hlEnd = hlEnd;
                 out.add(it);
@@ -1474,6 +1854,7 @@ public class Db extends SQLiteOpenHelper {
         }
         d.delete("messages", "thread_key=?", new String[]{key});
         d.delete("reads", "thread_key=?", new String[]{key});
+        d.delete("reactions", "thread_key=?", new String[]{key});
         d.delete("cleared_chats", "thread_key=?", new String[]{key});
         ContentValues v = new ContentValues();
         v.put("thread_key", key);
