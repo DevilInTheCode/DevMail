@@ -57,11 +57,6 @@
         android:paddingBottom="8dp" />
 
     <TextView
-        android:id="@+id/btnInvite"
-        style="@style/ActionGhost"
-        android:text="Разослать приглашение" />
-
-    <TextView
         android:id="@+id/btnAdd"
         style="@style/Action"
         android:text="Добавить участников" />

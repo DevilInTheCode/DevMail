@@ -12,8 +12,10 @@ import android.text.TextUtils;
 import android.text.style.BackgroundColorSpan;
 import android.text.style.StyleSpan;
 import android.text.method.LinkMovementMethod;
+import android.view.GestureDetector;
 import android.view.Gravity;
 import android.view.LayoutInflater;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.BaseAdapter;
@@ -26,6 +28,7 @@ import android.widget.TextView;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -69,6 +72,11 @@ public class MsgAdapter extends BaseAdapter {
         void onReaction(MailMessage m);
     }
 
+    /** Двойной тап по сообщению: быстро выбрать реакцию. */
+    public interface OnDoubleTap {
+        void onDoubleTap(MailMessage m);
+    }
+
     private final Context ctx;
     private final List<Row> rows = new ArrayList<Row>();
     private OnAttach onAttach;
@@ -76,6 +84,7 @@ public class MsgAdapter extends BaseAdapter {
     private OnVideo onVideo;
     private OnLongPress onLongPress;
     private OnReaction onReaction;
+    private OnDoubleTap onDoubleTap;
     private Map<Long, List<AttachmentInfo>> atts = new HashMap<Long, List<AttachmentInfo>>();
     private Map<String, List<Reaction>> reactions = new HashMap<String, List<Reaction>>();
     private final Set<Long> downloading = new HashSet<Long>();
@@ -108,6 +117,10 @@ public class MsgAdapter extends BaseAdapter {
 
     public void setOnReaction(OnReaction l) {
         onReaction = l;
+    }
+
+    public void setOnDoubleTap(OnDoubleTap l) {
+        onDoubleTap = l;
     }
 
     public void setReactions(Map<String, List<Reaction>> map) {
@@ -611,6 +624,23 @@ public class MsgAdapter extends BaseAdapter {
         return r.type == (out ? T_OUT : T_IN);
     }
 
+    private String senderKey(MailMessage m) {
+        if (m == null) return "";
+        String s = m.peerEmail == null ? "" : m.peerEmail.trim().toLowerCase(java.util.Locale.ROOT);
+        if (s.length() == 0 && m.peerName != null) s = m.peerName.trim().toLowerCase(java.util.Locale.ROOT);
+        return s;
+    }
+
+    /** Соседние пузыри соединяем полосой только у одного и того же автора. */
+    private boolean sameAuthor(int position, MailMessage current, boolean out) {
+        if (position < 0 || position >= rows.size()) return false;
+        Row r = rows.get(position);
+        if (r.type != (out ? T_OUT : T_IN) || r.msg == null) return false;
+        if (out) return true;
+        if (current == null || !current.isGroup()) return true;
+        return senderKey(r.msg).equals(senderKey(current));
+    }
+
     @Override
     public View getView(int position, View convert, ViewGroup parent) {
         Row r = rows.get(position);
@@ -650,21 +680,39 @@ public class MsgAdapter extends BaseAdapter {
         View bubbleView = v.findViewById(R.id.bubble);
         bubbleView.setBackground(ctx.getResources().getDrawable(bubbleBg, ctx.getTheme()));
         TextView sender = (TextView) v.findViewById(R.id.sender);
+        String who = m.peerName != null && m.peerName.trim().length() > 0
+                ? m.peerName : m.peerEmail;
+        String authorKey = senderKey(m);
+        int authorColor = Ui.avatarColor(authorKey);
         if (sender != null) {
             if (!out && m.isGroup()) {
-                String who = m.peerName != null && m.peerName.trim().length() > 0
-                        ? m.peerName : m.peerEmail;
                 sender.setText(who);
+                sender.setTextColor(authorColor);
                 sender.setVisibility(who == null || who.length() == 0 ? View.GONE : View.VISIBLE);
             } else {
                 sender.setVisibility(View.GONE);
             }
         }
+        ImageView senderAvatar = (ImageView) v.findViewById(R.id.senderAvatar);
+        if (senderAvatar != null) {
+            if (!out && authorKey.length() > 0) {
+                Bitmap photo = Avatars.load(ctx, authorKey, dp(30));
+                if (photo == null) {
+                    photo = Ui.letterBitmap(Ui.initials(who, authorKey), authorColor, dp(30));
+                }
+                senderAvatar.setImageBitmap(photo);
+                senderAvatar.setVisibility(View.VISIBLE);
+            } else {
+                senderAvatar.setImageDrawable(null);
+                senderAvatar.setVisibility(View.GONE);
+            }
+        }
         // Полоса идёт по краю экрана и объединяет соседние пузыри одного автора.
         // У входящих она слева, у моих — справа; дата/разделитель разрывают группу.
-        boolean prevSame = sameSide(position - 1, out);
-        boolean nextSame = sameSide(position + 1, out);
-        int railColor = out ? Ui.attr(ctx, R.attr.c_accent) : 0xFF4C8DFF;
+        boolean prevSame = sameAuthor(position - 1, m, out);
+        boolean nextSame = sameAuthor(position + 1, m, out);
+        int railColor = out ? Ui.attr(ctx, R.attr.c_accent)
+                : (m.isGroup() ? authorColor : 0xFF4C8DFF);
         v.setBackground(new GroupRailDrawable(railColor, out, dp(3),
                 !prevSame, !nextSame));
         View quoteBox = v.findViewById(R.id.quoteBox);
@@ -746,11 +794,19 @@ public class MsgAdapter extends BaseAdapter {
             if (rs == null || rs.isEmpty()) {
                 reactionsView.setVisibility(View.GONE);
             } else {
-                StringBuilder sb = new StringBuilder();
+                LinkedHashMap<String, Integer> counts = new LinkedHashMap<String, Integer>();
                 for (Reaction rr : rs) {
                     if (rr == null || rr.emoji == null || rr.emoji.length() == 0) continue;
+                    Integer old = counts.get(rr.emoji);
+                    counts.put(rr.emoji, old == null ? 1 : old + 1);
+                }
+                StringBuilder sb = new StringBuilder();
+                for (Map.Entry<String, Integer> en : counts.entrySet()) {
                     if (sb.length() > 0) sb.append(' ');
-                    sb.append(rr.emoji);
+                    sb.append(en.getKey());
+                    if (en.getValue() != null && en.getValue() > 1) {
+                        sb.append(' ').append(en.getValue());
+                    }
                 }
                 reactionsView.setText(sb.toString());
                 reactionsView.setVisibility(sb.length() == 0 ? View.GONE : View.VISIBLE);
@@ -759,6 +815,22 @@ public class MsgAdapter extends BaseAdapter {
                 });
             }
         }
+        GestureDetector gd = new GestureDetector(ctx,
+                new GestureDetector.SimpleOnGestureListener() {
+                    @Override
+                    public boolean onDown(MotionEvent e) {
+                        return false;
+                    }
+
+                    @Override
+                    public boolean onDoubleTap(MotionEvent e) {
+                        if (onDoubleTap != null) onDoubleTap.onDoubleTap(m);
+                        return true;
+                    }
+                });
+        View.OnTouchListener tap = (view, event) -> gd.onTouchEvent(event);
+        if (bubble != null) bubble.setOnTouchListener(tap);
+        if (body != null) body.setOnTouchListener(tap);
         return v;
     }
 

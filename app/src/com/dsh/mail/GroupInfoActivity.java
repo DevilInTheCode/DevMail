@@ -48,15 +48,6 @@ public class GroupInfoActivity extends Activity {
             i.putExtra("add_thread", threadKey);
             startActivity(i);
         });
-        findViewById(R.id.btnInvite).setOnClickListener(v -> {
-            final Account a = db.account(group.accountId);
-            Toast.makeText(this, L.t("Отправляем приглашение участникам…"), Toast.LENGTH_SHORT).show();
-            new Thread(() -> {
-                final int n = GroupChat.sendInvites(GroupInfoActivity.this, db, a, group, true);
-                runOnUiThread(() -> Toast.makeText(GroupInfoActivity.this,
-                        L.t("Приглашение отправлено: ") + n, Toast.LENGTH_SHORT).show());
-            }).start();
-        });
         reload();
     }
 

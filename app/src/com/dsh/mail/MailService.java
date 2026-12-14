@@ -642,6 +642,9 @@ public final class MailService {
                 : (knownPeer ? a.id + "|" + peerEmail.toLowerCase(Locale.ROOT)
                 : a.id + (outgoing ? "|?out" : "|?in"));
         String chatKey = db.chatKey(msgThread);
+        if (groupThread0 != null && groupHeader.length() > 0) {
+            applyHeaderMask(db, groupThread0, hdr(src, "X-DevMail-Mask"));
+        }
         // Зашифрованные вложения приходят как file_<uuid>.bin; имя файла лежит
         // внутри контейнера. Достаём его для показа уже сейчас (без проверки
         // тега — только отображение; проверка будет при скачивании).
@@ -750,11 +753,29 @@ public final class MailService {
         // Внутри шифрованного тела — состав, имя и текст/реакция.
         String groupQuoteAuthor = "";
         String groupQuoteText = "";
+        // Некоторые серверы/клиенты теряют Chat-Group-ID, но тело письма
+        // остаётся групповым конвертом. Если группа уже известна, возвращаем
+        // письмо в её ветку, а не показываем JSON как обычный текст.
+        if (groupHeader.length() == 0 && GroupChat.isGroupMessage(body)) {
+            GroupChat.GroupMessage gm0 = GroupChat.parseMessage(body);
+            if (gm0 != null) {
+                String gt0 = GroupChat.threadKey(a.id, gm0.groupId);
+                if (db.group(gt0) != null && db.chatKey(gt0) != null) {
+                    groupHeader = gm0.groupId;
+                    groupThread0 = gt0;
+                    msgThread = gt0;
+                    chatKey = db.chatKey(gt0);
+                    if (!enc) enc = true;
+                }
+            }
+        }
         if (groupHeader.length() > 0) {
             GroupChat.GroupMessage gm = GroupChat.parseMessage(body);
             if (gm == null) {
-                if (chatKey != null && enc) {
-                    // Ключ есть, а конверт не разобрался — это не текст чата.
+                if (chatKey != null && (enc || Mask.isMaskLike(body)
+                        || Mask.isHtmlMaskLike(htmlSrc))) {
+                    // Ключ есть, а конверт не разобрался. Не показываем
+                    // «простыню» из слов/HTML вместо текста чата.
                     log(db, quiet, L.t("Группа"), L.t("Нераспознанное групповое письмо") + " "
                             + a.email + " #" + uid);
                     return true;
@@ -781,6 +802,8 @@ public final class MailService {
                 java.util.List<MailGroup.Member> meList = new ArrayList<MailGroup.Member>();
                 meList.add(new MailGroup.Member(a.email, a.title(), true));
                 db.addGroupMembers(gt, meList);
+                GroupChat.applyMedia(ctx, db, gt, gm.avatar, gm.background,
+                        gm.clearAvatar, gm.clearBackground);
                 if (gm.sender.length() > 0) peerEmail = gm.sender;
                 if (gm.senderName.length() > 0) peerName = gm.senderName;
                 else if (peerName.length() == 0) peerName = peerEmail;
@@ -830,7 +853,9 @@ public final class MailService {
                     list.add(new MailGroup.Member(a.email, a.title(), true));
                     list.add(new MailGroup.Member(peerEmail, peerName, true));
                     db.addGroupMembers(gt, list);
-                    retryGroupPending(db, a, gt, inv.key);
+                    GroupChat.applyMedia(ctx, db, gt, inv.avatar, inv.background,
+                            inv.clearAvatar, inv.clearBackground);
+                    retryGroupPending(ctx, db, a, gt, inv.key);
                     AttachStore.repairNames(ctx, db, gt, inv.key);
                 }
             }
@@ -1117,6 +1142,32 @@ public final class MailService {
         return false;
     }
 
+    /** В групповом письме seed маскировки мог прийти раньше приглашения. */
+    private static void applyHeaderMask(Db db, String threadKey, String value) {
+        if (db == null || threadKey == null || threadKey.length() == 0
+                || value == null || value.trim().length() == 0) return;
+        if (db.chatKey(threadKey) == null) return;
+        String v = value.trim();
+        int bar = v.indexOf('|');
+        if (bar >= 0) v = v.substring(0, bar).trim();
+        int colon = v.indexOf(':');
+        String idPart = colon >= 0 ? v.substring(0, colon).trim() : v;
+        String seed = colon >= 0 ? v.substring(colon + 1).trim() : "";
+        int id;
+        try {
+            id = Integer.parseInt(idPart);
+        } catch (Exception e) {
+            return;
+        }
+        if (id < 1 || id > Mask.IDS.length || !Mask.validSeed(seed)) return;
+        try {
+            if (db.maskDict(threadKey) != id || !seed.equals(db.maskSeed(threadKey))) {
+                db.setMask(threadKey, id, seed);
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
     private static String hdr(Message m, String name) {
         try {
             String[] v = m.getHeader(name);
@@ -1247,8 +1298,8 @@ public final class MailService {
      * После получения приглашения расшифровываем групповые письма, которые
      * успели прийти раньше ключа. Служебные (без текста) и реакции убираем.
      */
-    private static void retryGroupPending(Db db, Account a, String thread, String key) {
-        if (db == null || a == null || thread == null || key == null) return;
+    private static void retryGroupPending(Context ctx, Db db, Account a, String thread, String key) {
+        if (ctx == null || db == null || a == null || thread == null || key == null) return;
         String[] mk = db.chatMarkers(thread);
         String seed = db.maskSeed(thread);
         for (MailMessage m : db.pendingEncrypted(thread)) {
@@ -1272,6 +1323,8 @@ public final class MailService {
             java.util.List<MailGroup.Member> me = new ArrayList<MailGroup.Member>();
             me.add(new MailGroup.Member(a.email, a.title(), true));
             db.addGroupMembers(thread, me);
+            GroupChat.applyMedia(ctx, db, thread, gm.avatar, gm.background,
+                    gm.clearAvatar, gm.clearBackground);
             String sender = gm.sender == null || gm.sender.length() == 0
                     ? m.peerEmail : gm.sender;
             String senderName = gm.senderName == null || gm.senderName.length() == 0
@@ -1374,6 +1427,8 @@ public final class MailService {
         String wire = full;
         List<File> wireFiles = new ArrayList<File>(files);
         List<File> tmpContainers = new ArrayList<File>();
+        int usedMask = 0;
+        String usedMaskSeed = "";
         if (cryptKey != null && db.encEnabled(threadForKey)) {
             long totalRaw = 0;
             for (File f : files) {
@@ -1416,6 +1471,8 @@ public final class MailService {
             }
             if (masked != null) {
                 wire = masked;
+                usedMask = maskId;
+                usedMaskSeed = maskSeed == null ? "" : maskSeed;
             } else {
                 String[] mk = db.chatMarkers(threadForKey);
                 if (mk == null) mk = db.ensureMarkers(threadForKey);
@@ -1440,6 +1497,13 @@ public final class MailService {
         if (groupId != null && groupId.length() > 0) {
             m.setHeader("Chat-Version", "1.0");
             m.setHeader("Chat-Group-ID", groupId);
+            // Маска — общий настрой группы, но письма могут разойтись по
+            // времени с приглашением. Кладём использованный seed в заголовок,
+            // чтобы получатель смог снять маску именно этим письмом.
+            if (usedMask >= 1 && usedMask <= Mask.IDS.length
+                    && Mask.validSeed(usedMaskSeed)) {
+                m.setHeader("X-DevMail-Mask", usedMask + ":" + usedMaskSeed);
+            }
         }
 
         if (!wireFiles.isEmpty()) {

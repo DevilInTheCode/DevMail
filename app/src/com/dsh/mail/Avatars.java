@@ -97,6 +97,85 @@ public final class Avatars {
         return round;
     }
 
+    /**
+     * Сохраняет квадратную картинку заданного размера как аватар. Нужна для
+     * групповых фото: они уходят другим участникам в приглашении/состоянии,
+     * поэтому не должны быть тяжёлыми.
+     */
+    public static boolean saveSquare(Context c, String key, Uri uri, int side) {
+        if (c == null || key == null || uri == null) return false;
+        try {
+            ContentResolver cr = c.getContentResolver();
+            InputStream in = cr.openInputStream(uri);
+            if (in == null) return false;
+            ByteArrayOutputStream buf = new ByteArrayOutputStream();
+            byte[] tmp = new byte[16 * 1024];
+            int n;
+            while ((n = in.read(tmp)) > 0) buf.write(tmp, 0, n);
+            in.close();
+            return saveSquareBytes(c, key, buf.toByteArray(), side);
+        } catch (Throwable e) {
+            return false;
+        }
+    }
+
+    /** Сохраняет уже полученные байты картинки (например, из base64 в письме). */
+    public static boolean saveSquareBytes(Context c, String key, byte[] data, int side) {
+        if (c == null || key == null || key.length() == 0 || data == null || data.length == 0) {
+            return false;
+        }
+        Bitmap bm;
+        try {
+            bm = BitmapFactory.decodeByteArray(data, 0, data.length);
+        } catch (Throwable e) {
+            return false;
+        }
+        if (bm == null) return false;
+        int rotate = 0;
+        try {
+            ExifInterface exif = new ExifInterface(new ByteArrayInputStream(data));
+            int o = exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, 0);
+            if (o == ExifInterface.ORIENTATION_ROTATE_90) rotate = 90;
+            else if (o == ExifInterface.ORIENTATION_ROTATE_180) rotate = 180;
+            else if (o == ExifInterface.ORIENTATION_ROTATE_270) rotate = 270;
+        } catch (Throwable ignored) {
+        }
+        try {
+            if (rotate != 0) {
+                Matrix m = new Matrix();
+                m.postRotate(rotate);
+                Bitmap rot = Bitmap.createBitmap(bm, 0, 0, bm.getWidth(), bm.getHeight(), m, true);
+                if (rot != bm) bm.recycle();
+                bm = rot;
+            }
+            int w = bm.getWidth();
+            int h = bm.getHeight();
+            int min = Math.min(w, h);
+            if (min <= 0) return false;
+            if (w != min || h != min) {
+                Bitmap crop = Bitmap.createBitmap(bm, (w - min) / 2, (h - min) / 2, min, min);
+                bm.recycle();
+                bm = crop;
+            }
+            if (min > side) {
+                Bitmap scaled = Bitmap.createScaledBitmap(bm, side, side, true);
+                bm.recycle();
+                bm = scaled;
+            }
+            File out = file(c, key);
+            FileOutputStream fos = new FileOutputStream(out);
+            bm.compress(Bitmap.CompressFormat.JPEG, 86, fos);
+            fos.flush();
+            fos.close();
+            clearMemory();
+            return out.length() > 0;
+        } catch (Throwable e) {
+            return false;
+        } finally {
+            if (bm != null && !bm.isRecycled()) bm.recycle();
+        }
+    }
+
     /** Сохраняет выбранную картинку как аватар контакта. */
     public static boolean save(Context c, String email, Uri uri) {
         if (email == null || uri == null) return false;

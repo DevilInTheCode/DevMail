@@ -271,7 +271,8 @@ public class ChatAdapter extends BaseAdapter {
             avatar.setBackground(Ui.circle(Ui.avatarColor(it.email)));
         }
         ImageView avatarImg = (ImageView) v.findViewById(R.id.avatarImg);
-        Bitmap photo = it.group ? null : Avatars.load(ctx, it.email, Ui.dp(ctx, 46));
+        String avatarKey = it.group ? GroupChat.avatarKey(it.groupId) : it.email;
+        Bitmap photo = Avatars.load(ctx, avatarKey, Ui.dp(ctx, 46));
         if (photo != null) {
             avatarImg.setImageBitmap(photo);
             avatarImg.setVisibility(View.VISIBLE);

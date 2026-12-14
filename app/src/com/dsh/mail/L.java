@@ -676,6 +676,14 @@ public final class L {
         DICT.put("Убрать реакцию", "Remove reaction");
         DICT.put("Не удалось обновить состав: ", "Could not update members: ");
         DICT.put("Не удалось отправить реакцию: ", "Could not send reaction: ");
+        DICT.put("Оформление группы", "Group appearance");
+        DICT.put("Сменить аватарку", "Change photo");
+        DICT.put("Сменить фон", "Change background");
+        DICT.put("Аватарка группы", "Group photo");
+        DICT.put("Аватарка обновлена", "Photo updated");
+        DICT.put("Не удалось сохранить фото", "Could not save photo");
+        DICT.put("Не удалось сохранить фон", "Could not save background");
+        DICT.put("Изменения сохранены", "Changes saved");
     }
 
     public static void init(Context c) {

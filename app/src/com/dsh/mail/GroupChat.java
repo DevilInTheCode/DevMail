@@ -1,11 +1,19 @@
 package com.dsh.mail;
 
 import android.content.Context;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.net.Uri;
+import android.util.Base64;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -41,6 +49,144 @@ public final class GroupChat {
     /** Текущий ключ группы или null. */
     public static String key(Db db, MailGroup g) {
         return g == null ? null : db.chatKey(g.threadKey);
+    }
+
+    /** Файл аватарки группы хранится в Avatars под этим псевдо-адресом. */
+    public static String avatarKey(String groupId) {
+        return "group:" + (groupId == null ? "" : groupId);
+    }
+
+    /**
+     * Файл фона группы. Путь должен совпадать с тем, что использует
+     * ChatActivity, иначе локальный фон и фон, пришедший с сервера, разъедутся.
+     */
+    public static File bgFile(Context ctx, String threadKey) {
+        File dir = new File(ctx.getFilesDir(), "bg");
+        if (!dir.exists()) dir.mkdirs();
+        return new File(dir, "bg_" + Integer.toHexString(threadKey.hashCode()) + ".jpg");
+    }
+
+    private static byte[] readFileBytes(File f, int maxBytes) {
+        if (f == null || !f.exists() || f.length() <= 0 || f.length() > maxBytes) return null;
+        InputStream in = null;
+        try {
+            in = new FileInputStream(f);
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buf = new byte[16 * 1024];
+            int n;
+            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+            return out.toByteArray();
+        } catch (Throwable e) {
+            return null;
+        } finally {
+            if (in != null) try {
+                in.close();
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    private static String imageBase64(File f, int maxBytes) {
+        byte[] raw = readFileBytes(f, maxBytes);
+        return raw == null ? "" : Base64.encodeToString(raw, Base64.NO_WRAP);
+    }
+
+    private static byte[] readUriBytes(Context ctx, Uri uri) {
+        if (ctx == null || uri == null) return null;
+        InputStream in = null;
+        try {
+            in = ctx.getContentResolver().openInputStream(uri);
+            if (in == null) return null;
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buf = new byte[16 * 1024];
+            int n;
+            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+            return out.toByteArray();
+        } catch (Throwable e) {
+            return null;
+        } finally {
+            if (in != null) try {
+                in.close();
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    private static boolean saveBackgroundBytes(Context ctx, Db db, String threadKey, byte[] data) {
+        if (ctx == null || db == null || threadKey == null || data == null || data.length == 0) {
+            return false;
+        }
+        Bitmap bm = null;
+        try {
+            bm = BitmapFactory.decodeByteArray(data, 0, data.length);
+            if (bm == null) return false;
+            int w = bm.getWidth();
+            int h = bm.getHeight();
+            int max = Math.max(w, h);
+            if (max > 720) {
+                float k = 720f / max;
+                Bitmap scaled = Bitmap.createScaledBitmap(bm,
+                        Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k)), true);
+                if (scaled != bm) bm.recycle();
+                bm = scaled;
+            }
+            File out = bgFile(ctx, threadKey);
+            FileOutputStream fos = new FileOutputStream(out);
+            bm.compress(Bitmap.CompressFormat.JPEG, 84, fos);
+            fos.flush();
+            fos.close();
+            db.setChatBg(threadKey, out.getAbsolutePath());
+            return out.length() > 0;
+        } catch (Throwable e) {
+            return false;
+        } finally {
+            if (bm != null && !bm.isRecycled()) bm.recycle();
+        }
+    }
+
+    /** Сохраняет выбранный пользователем фон группы в общий файл. */
+    public static boolean saveBackgroundUri(Context ctx, Db db, String threadKey, Uri uri) {
+        return saveBackgroundBytes(ctx, db, threadKey, readUriBytes(ctx, uri));
+    }
+
+    public static void clearBackground(Context ctx, Db db, String threadKey) {
+        if (ctx == null || db == null || threadKey == null) return;
+        File f = bgFile(ctx, threadKey);
+        if (f.exists()) f.delete();
+        String old = db.chatBg(threadKey);
+        if (old != null && old.length() > 0) {
+            File oldFile = new File(old);
+            if (!oldFile.getAbsolutePath().equals(f.getAbsolutePath())) oldFile.delete();
+        }
+        db.setChatBg(threadKey, null);
+    }
+
+    /**
+     * Применяет аватарку/фон, пришедшие в приглашении или служебном письме.
+     * Пустые строки означают «не менять», для очистки есть отдельные флаги.
+     */
+    public static void applyMedia(Context ctx, Db db, String threadKey, String avatarB64,
+                                  String backgroundB64, boolean clearAvatar, boolean clearBg) {
+        if (ctx == null || db == null || threadKey == null) return;
+        String gid = groupIdFromThread(threadKey);
+        if (clearAvatar) {
+            Avatars.remove(ctx, avatarKey(gid));
+        } else if (avatarB64 != null && avatarB64.length() > 0) {
+            try {
+                Avatars.saveSquareBytes(ctx, avatarKey(gid),
+                        Base64.decode(avatarB64, Base64.DEFAULT), 192);
+            } catch (Throwable ignored) {
+            }
+        }
+        if (clearBg) {
+            clearBackground(ctx, db, threadKey);
+        } else if (backgroundB64 != null && backgroundB64.length() > 0) {
+            try {
+                saveBackgroundBytes(ctx, db, threadKey,
+                        Base64.decode(backgroundB64, Base64.DEFAULT));
+            } catch (Throwable ignored) {
+            }
+        }
     }
 
     public static List<String> recipients(Db db, Account self, MailGroup g) {
@@ -94,7 +240,7 @@ public final class GroupChat {
         return out;
     }
 
-    public static String inviteBody(Db db, MailGroup g) {
+    public static String inviteBody(Context ctx, Db db, MailGroup g) {
         if (g == null) return "";
         String key = db.chatKey(g.threadKey);
         if (key == null || key.length() == 0) return "";
@@ -112,6 +258,26 @@ public final class GroupChat {
             String seed = db.maskSeed(g.threadKey);
             o.put("ms", seed == null ? "" : seed);
             o.put("m", memberJson(db.groupMembers(g.threadKey)));
+            // Оформление группы: фото и фон едут вместе с приглашением, чтобы
+            // новый участник сразу увидел тот же вид, что и остальные.
+            if (ctx != null) {
+                File af = Avatars.file(ctx, avatarKey(g.groupId));
+                if (af.exists() && af.length() > 0) {
+                    String av = imageBase64(af, 512 * 1024);
+                    if (av.length() > 0) o.put("av", av);
+                } else {
+                    o.put("ac", true);
+                }
+                String bgPath = db.chatBg(g.threadKey);
+                File bf = bgPath != null && bgPath.length() > 0
+                        ? new File(bgPath) : bgFile(ctx, g.threadKey);
+                if (bf.exists() && bf.length() > 0) {
+                    String bg = imageBase64(bf, 4 * 1024 * 1024);
+                    if (bg.length() > 0) o.put("bg", bg);
+                } else {
+                    o.put("bc", true);
+                }
+            }
             return INVITE_PREFIX + o.toString();
         } catch (Exception e) {
             return "";
@@ -128,6 +294,23 @@ public final class GroupChat {
     public static String messageBody(Db db, MailGroup g, Account self, String text,
                                      String reactionTarget, String emoji,
                                      String quoteAuthor, String quoteText) {
+        return envelopeBody(null, db, g, self, text, reactionTarget, emoji,
+                quoteAuthor, quoteText, false, false, false, false);
+    }
+
+    /** Служебное письмо с текущим оформлением (аватарка и/или фон). */
+    public static String stateBody(Context ctx, Db db, MailGroup g, Account self,
+                                   boolean withAvatar, boolean withBackground,
+                                   boolean clearAvatar, boolean clearBackground) {
+        return envelopeBody(ctx, db, g, self, "", null, null, "", "",
+                withAvatar, withBackground, clearAvatar, clearBackground);
+    }
+
+    private static String envelopeBody(Context ctx, Db db, MailGroup g, Account self,
+                                       String text, String reactionTarget, String emoji,
+                                       String quoteAuthor, String quoteText,
+                                       boolean withAvatar, boolean withBackground,
+                                       boolean clearAvatar, boolean clearBackground) {
         if (g == null) return "";
         try {
             JSONObject o = new JSONObject();
@@ -146,6 +329,20 @@ public final class GroupChat {
             if (quoteAuthor != null && quoteAuthor.trim().length() > 0) {
                 o.put("qa", quoteAuthor.trim());
                 o.put("qt", quoteText == null ? "" : quoteText);
+            }
+            if (clearAvatar) o.put("ac", true);
+            if (clearBackground) o.put("bc", true);
+            if (ctx != null && !clearAvatar && withAvatar) {
+                File af = Avatars.file(ctx, avatarKey(g.groupId));
+                String av = imageBase64(af, 512 * 1024);
+                if (av.length() > 0) o.put("av", av);
+            }
+            if (ctx != null && !clearBackground && withBackground) {
+                String bgPath = db.chatBg(g.threadKey);
+                File bf = bgPath != null && bgPath.length() > 0
+                        ? new File(bgPath) : bgFile(ctx, g.threadKey);
+                String bg = imageBase64(bf, 4 * 1024 * 1024);
+                if (bg.length() > 0) o.put("bg", bg);
             }
             return MESSAGE_PREFIX + o.toString();
         } catch (Exception e) {
@@ -189,6 +386,10 @@ public final class GroupChat {
             v.maskDict = o.optInt("md", 0);
             v.maskSeed = o.optString("ms", "");
             v.members = parseMembers(o.optJSONArray("m"));
+            v.avatar = o.optString("av", "");
+            v.background = o.optString("bg", "");
+            v.clearAvatar = o.optBoolean("ac", false);
+            v.clearBackground = o.optBoolean("bc", false);
             if (v.groupId.length() == 0 || v.key.length() == 0) return null;
             return v;
         } catch (Exception e) {
@@ -211,6 +412,10 @@ public final class GroupChat {
             m.reactionEmoji = o.optString("e", "");
             m.quoteAuthor = o.optString("qa", "");
             m.quoteText = o.optString("qt", "");
+            m.avatar = o.optString("av", "");
+            m.background = o.optString("bg", "");
+            m.clearAvatar = o.optBoolean("ac", false);
+            m.clearBackground = o.optBoolean("bc", false);
             if (m.groupId.length() == 0) return null;
             return m;
         } catch (Exception e) {
@@ -252,7 +457,7 @@ public final class GroupChat {
                     db.log(L.t("Группа"), L.t("Пропущено приглашение (нет шифрования): ") + m.email);
                     continue;
                 }
-                String body = inviteBody(db, g);
+                String body = inviteBody(ctx, db, g);
                 if (body.length() == 0) continue;
                 try {
                     // localId>0 — служебное письмо не показываем отдельным пузырём.
@@ -270,11 +475,22 @@ public final class GroupChat {
 
     /** Рассылает служебное обновление состава/названия без видимого пузыря. */
     public static boolean sendMembership(Context ctx, Db db, Account a, MailGroup g) {
+        return sendMembership(ctx, db, a, g, false, false, false, false);
+    }
+
+    /**
+     * Рассылает служебное обновление состава/названия/оформления. Пузырь не
+     * показывается: текст пустой. Через те же флаги уходит новая аватарка/фон.
+     */
+    public static boolean sendMembership(Context ctx, Db db, Account a, MailGroup g,
+                                         boolean withAvatar, boolean withBackground,
+                                         boolean clearAvatar, boolean clearBackground) {
         if (ctx == null || db == null || a == null || g == null) return false;
         sendInvites(ctx, db, a, g, false);
         String to = join(recipients(db, a, g));
         if (to.length() == 0) return false;
-        String body = messageBody(db, g, a, "", null, null);
+        String body = stateBody(ctx, db, g, a, withAvatar, withBackground,
+                clearAvatar, clearBackground);
         if (body.length() == 0) return false;
         try {
             MailService.sendGroup(ctx, db, a, to, g.name, body, null, 1,
@@ -286,6 +502,14 @@ public final class GroupChat {
         }
     }
 
+    /** Рассылает изменившееся оформление группы всем участникам. */
+    public static boolean sendAppearance(Context ctx, Db db, Account a, MailGroup g,
+                                         boolean withAvatar, boolean withBackground,
+                                         boolean clearAvatar, boolean clearBackground) {
+        return sendMembership(ctx, db, a, g, withAvatar, withBackground,
+                clearAvatar, clearBackground);
+    }
+
     public static class Invite {
         public String groupId = "";
         public String name = "";
@@ -294,6 +518,10 @@ public final class GroupChat {
         public String me = "";
         public int maskDict;
         public String maskSeed = "";
+        public String avatar = "";
+        public String background = "";
+        public boolean clearAvatar;
+        public boolean clearBackground;
         public List<MailGroup.Member> members = new ArrayList<MailGroup.Member>();
     }
 
@@ -308,6 +536,10 @@ public final class GroupChat {
         public String reactionEmoji = "";
         public String quoteAuthor = "";
         public String quoteText = "";
+        public String avatar = "";
+        public String background = "";
+        public boolean clearAvatar;
+        public boolean clearBackground;
     }
 
     public static class DirectReaction {

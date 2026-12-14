@@ -43,6 +43,7 @@ import android.webkit.MimeTypeMap;
 import android.widget.AbsListView;
 import android.content.res.ColorStateList;
 import android.widget.EditText;
+import android.widget.GridLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
@@ -271,6 +272,7 @@ public class ChatActivity extends Activity {
             showActions(mm);
         });
         adapter.setOnReaction(mm -> showReactionPicker(mm));
+        adapter.setOnDoubleTap(mm -> showReactionPicker(mm));
         list.setAdapter(adapter);
         swipe = new ListSwipe(list, true, row -> row, (pos, dir) -> {
             MailMessage m = adapter.messageAt(pos);
@@ -1055,22 +1057,21 @@ public class ChatActivity extends Activity {
     }
 
     private File bgFile() {
-        File dir = new File(getFilesDir(), "bg");
-        if (!dir.exists()) dir.mkdirs();
-        return new File(dir, "bg_" + Integer.toHexString(threadKey.hashCode()) + ".jpg");
+        return GroupChat.bgFile(this, threadKey);
     }
 
     private void clearBg() {
-        String path = db.chatBg(threadKey);
-        if (path != null) {
-            try {
-                new File(path).delete();
-            } catch (Exception ignored) {
-            }
-        }
-        db.setChatBg(threadKey, null);
+        GroupChat.clearBackground(this, db, threadKey);
         applyChatBg();
         Toast.makeText(this, L.t("Фон убран"), Toast.LENGTH_SHORT).show();
+        if (groupChat) {
+            final MailGroup g = db.group(threadKey);
+            final Account a = db.account(accountId);
+            if (g != null && a != null) {
+                new Thread(() -> GroupChat.sendAppearance(ChatActivity.this, db, a, g,
+                        false, false, false, true)).start();
+            }
+        }
     }
 
     private void applyChatBg() {
@@ -1137,7 +1138,10 @@ public class ChatActivity extends Activity {
     }
 
     private void onLiveMail() {
-        if (!isFinishing()) load();
+        if (!isFinishing()) {
+            load();
+            applyChatBg();
+        }
     }
 
     @Override
@@ -1146,6 +1150,7 @@ public class ChatActivity extends Activity {
         LiveSync.setListener(this::onLiveMail);
         LiveSync.poke();
         load();
+        applyChatBg();
         applyAvatar();
         if (groupChat) applyPeerName();
     }
@@ -1153,12 +1158,17 @@ public class ChatActivity extends Activity {
     /** Аватарка контакта (если задана вручную) поверх кружка с инициалами. */
     private void applyAvatar() {
         if (avatarImg == null) return;
+        String key = peerEmail;
         if (groupChat) {
-            avatarImg.setImageDrawable(null);
-            avatarImg.setVisibility(View.GONE);
-            return;
+            group = db.group(threadKey);
+            if (group == null) {
+                avatarImg.setImageDrawable(null);
+                avatarImg.setVisibility(View.GONE);
+                return;
+            }
+            key = GroupChat.avatarKey(group.groupId);
         }
-        Bitmap bm = Avatars.load(this, peerEmail, Ui.dp(this, 40));
+        Bitmap bm = Avatars.load(this, key, Ui.dp(this, 40));
         if (bm != null) {
             avatarImg.setImageBitmap(bm);
             avatarImg.setVisibility(View.VISIBLE);
@@ -1338,6 +1348,7 @@ public class ChatActivity extends Activity {
 
     private void renderThread() {
         if (groupChat) applyPeerName();
+        applyAvatar();
         List<MailMessage> msgs = db.thread(threadKey);
         if (chatEmpty != null) chatEmpty.setVisibility(msgs.isEmpty() ? View.VISIBLE : View.GONE);
         Map<Long, List<AttachmentInfo>> map = new HashMap<Long, List<AttachmentInfo>>();
@@ -2743,6 +2754,14 @@ public class ChatActivity extends Activity {
                 db.setChatBg(threadKey, bgFile().getAbsolutePath());
                 applyChatBg();
                 Toast.makeText(this, L.t("Фон чата установлен"), Toast.LENGTH_SHORT).show();
+                if (groupChat) {
+                    final MailGroup g = db.group(threadKey);
+                    final Account a = db.account(accountId);
+                    if (g != null && a != null) {
+                        new Thread(() -> GroupChat.sendAppearance(ChatActivity.this, db, a, g,
+                                false, true, false, false)).start();
+                    }
+                }
             }
             return;
         }
@@ -3124,24 +3143,58 @@ public class ChatActivity extends Activity {
         final String self = a.email.trim();
         final String current = db.reaction(threadKey, m.msgid, self);
         final String[] emojis = {"👍", "❤️", "😂", "😮", "😢", "😡", "🎉", "👌", "🔥", "💯"};
-        final java.util.ArrayList<String> labels = new java.util.ArrayList<String>();
-        for (String e : emojis) labels.add(e);
-        if (current != null && current.length() > 0) labels.add(L.t("Убрать реакцию"));
-        new AlertDialog.Builder(this)
+        final AlertDialog[] holder = new AlertDialog[1];
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(Ui.dp(this, 12), Ui.dp(this, 6), Ui.dp(this, 12), Ui.dp(this, 4));
+        GridLayout grid = new GridLayout(this);
+        grid.setColumnCount(5);
+        grid.setAlignmentMode(GridLayout.ALIGN_BOUNDS);
+        grid.setUseDefaultMargins(false);
+        int cell = Ui.dp(this, 48);
+        for (final String e : emojis) {
+            TextView b = new TextView(this);
+            b.setText(e);
+            b.setTextSize(26);
+            b.setGravity(Gravity.CENTER);
+            b.setClickable(true);
+            b.setLayoutParams(new GridLayout.LayoutParams(
+                    GridLayout.spec(GridLayout.UNDEFINED, 1f),
+                    GridLayout.spec(GridLayout.UNDEFINED, 1f)));
+            b.getLayoutParams().width = cell;
+            b.getLayoutParams().height = cell;
+            b.setOnClickListener(x -> {
+                String emoji = e.equals(current) ? "" : e;
+                if (holder[0] != null) holder[0].dismiss();
+                db.setReaction(a.id, threadKey, m.msgid, self, emoji);
+                load();
+                sendReaction(a, m.msgid, emoji);
+            });
+            grid.addView(b);
+        }
+        box.addView(grid);
+        if (current != null && current.length() > 0) {
+            TextView remove = new TextView(this);
+            remove.setText(L.t("Убрать реакцию"));
+            remove.setTextSize(14);
+            remove.setGravity(Gravity.CENTER);
+            remove.setTextColor(Ui.attr(this, R.attr.c_text2));
+            remove.setPadding(0, Ui.dp(this, 10), 0, Ui.dp(this, 8));
+            remove.setOnClickListener(x -> {
+                if (holder[0] != null) holder[0].dismiss();
+                db.setReaction(a.id, threadKey, m.msgid, self, "");
+                load();
+                sendReaction(a, m.msgid, "");
+            });
+            box.addView(remove);
+        }
+        AlertDialog d = new AlertDialog.Builder(this)
                 .setTitle(L.t("Реакция"))
-                .setItems(labels.toArray(new String[0]), (d, which) -> {
-                    String emoji;
-                    if (which < emojis.length) {
-                        emoji = emojis[which].equals(current) ? "" : emojis[which];
-                    } else {
-                        emoji = "";
-                    }
-                    db.setReaction(a.id, threadKey, m.msgid, self, emoji);
-                    load();
-                    sendReaction(a, m.msgid, emoji);
-                })
+                .setView(box)
                 .setNegativeButton(L.t("Отмена"), null)
-                .show();
+                .create();
+        holder[0] = d;
+        d.show();
     }
 
     private void sendReaction(final Account a, final String target, final String emoji) {
