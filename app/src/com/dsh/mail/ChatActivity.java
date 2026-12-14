@@ -961,7 +961,6 @@ public class ChatActivity extends Activity {
             String from = m.outgoing ? L.t("Я") : (m.peerName == null || m.peerName.length() == 0
                     ? peerName : m.peerName);
             sb.append(from).append(" <").append(m.outgoing ? "me" : peerEmail).append(">\n");
-            if (m.subject != null && m.subject.length() > 0) sb.append(L.t("Тема: ")).append(m.subject).append('\n');
             if (m.quoteAuthor != null && m.quoteAuthor.length() > 0) {
                 sb.append('>').append(m.quoteAuthor).append(": ")
                         .append(m.quoteText == null ? "" : m.quoteText).append('\n');
@@ -1773,8 +1772,8 @@ public class ChatActivity extends Activity {
         List<MailMessage> hits = new ArrayList<MailMessage>();
         for (MailMessage m : all) {
             if (hits.size() >= 300) break;
-            if (hasText(m.subject, needle) || hasText(m.body, needle)
-                    || hasText(m.snippet, needle) || hasText(m.quoteText, needle)) {
+            if (hasText(m.body, needle) || hasText(m.snippet, needle)
+                    || hasText(m.quoteText, needle)) {
                 hits.add(m);
             }
         }
@@ -3157,7 +3156,7 @@ public class ChatActivity extends Activity {
     /** Текст целиком — выделяемым текстом, HTML — оригинальной разметкой. */
     private void openViewer(MailMessage m, boolean asHtml) {
         Intent i = new Intent(this, ViewerActivity.class);
-        String title = m.subject == null || m.subject.trim().isEmpty() ? L.t("Сообщение") : m.subject;
+        String title = peerName == null || peerName.trim().isEmpty() ? L.t("Сообщение") : peerName;
         i.putExtra("title", title);
         i.putExtra("text", m.body == null ? "" : m.body);
         if (asHtml) i.putExtra("html", m.html);
@@ -3166,7 +3165,6 @@ public class ChatActivity extends Activity {
 
     private void forward(MailMessage m) {
         Intent i = new Intent(this, ComposeActivity.class);
-        i.putExtra("fwd_subject", m.subject);
         i.putExtra("fwd_body", m.body);
         i.putExtra("fwd_from", m.outgoing ? L.t("Вы") : (m.peerName.length() > 0 ? m.peerName : m.peerEmail));
         startActivity(i);
@@ -3208,7 +3206,7 @@ public class ChatActivity extends Activity {
                 if (holder[0] != null) holder[0].dismiss();
                 db.setReaction(a.id, threadKey, m.msgid, self, emoji);
                 load();
-                sendReaction(a, m.msgid, emoji);
+                sendReaction(a, m, emoji);
             });
             grid.addView(b);
         }
@@ -3224,7 +3222,7 @@ public class ChatActivity extends Activity {
                 if (holder[0] != null) holder[0].dismiss();
                 db.setReaction(a.id, threadKey, m.msgid, self, "");
                 load();
-                sendReaction(a, m.msgid, "");
+                sendReaction(a, m, "");
             });
             box.addView(remove);
         }
@@ -3237,16 +3235,17 @@ public class ChatActivity extends Activity {
         d.show();
     }
 
-    private void sendReaction(final Account a, final String target, final String emoji) {
+    private void sendReaction(final Account a, final MailMessage targetMsg, final String emoji) {
+        if (targetMsg == null || targetMsg.msgid == null || targetMsg.msgid.length() == 0) return;
+        final String target = targetMsg.msgid;
         final String to;
-        final String subject;
+        final String subject = "";
         final String body;
         if (groupChat) {
             final MailGroup g = db.group(threadKey);
             if (g == null) return;
             to = GroupChat.join(GroupChat.recipients(db, a, g));
             if (to.length() == 0) return;
-            subject = g.name;
             body = GroupChat.messageBody(db, g, a, "", target, emoji);
             new Thread(() -> {
                 try {
@@ -3258,16 +3257,17 @@ public class ChatActivity extends Activity {
                 }
             }).start();
         } else {
-            String s = db.lastSubject(threadKey);
-            if (s == null || s.trim().length() == 0) {
-                subject = L.t("Без темы");
-            } else if (!s.toLowerCase().startsWith("re:")) {
-                subject = "Re: " + s;
-            } else {
-                subject = s;
-            }
             to = peerEmail;
-            body = GroupChat.reactionBody(target, emoji);
+            // Контекст реакции помогает найти старое сообщение, если сервер
+            // переписал Message-ID. Хеш первой строки считается с ключом чата
+            // и не раскрывает текст письма администратору сервера.
+            String lineHash = "";
+            String key = db.chatKey(threadKey);
+            if (key != null) {
+                lineHash = E2E.lineDigest(key, GroupChat.reactionLine(targetMsg.body));
+            }
+            body = GroupChat.reactionBody(target, emoji, targetMsg.date,
+                    targetMsg.outgoing, lineHash);
             new Thread(() -> {
                 try {
                     MailService.send(ChatActivity.this, db, a, to, subject, body,
@@ -3321,23 +3321,16 @@ public class ChatActivity extends Activity {
             acc = all.get(0);
         }
         accountId = acc.id;
-        String subject;
         if (groupChat) {
             group = db.group(threadKey);
             if (group == null) {
                 Toast.makeText(this, L.t("Групповой чат не настроен"), Toast.LENGTH_SHORT).show();
                 return;
             }
-            subject = group.name == null || group.name.trim().length() == 0
-                    ? L.t("Группа") : group.name;
-        } else {
-            subject = db.lastSubject(threadKey);
-            if (subject == null || subject.trim().isEmpty()) {
-                subject = L.t("Без темы");
-            } else if (!subject.toLowerCase().startsWith("re:")) {
-                subject = "Re: " + subject;
-            }
         }
+        // Тема письма в DevMail не используется: на сервер уходит нейтральная
+        // обложка, а в локальной истории тема не хранится.
+        final String subject = "";
 
         final Account fAcc = acc;
         final String fSubject = subject;
@@ -3395,7 +3388,7 @@ public class ChatActivity extends Activity {
         loc.threadKey = threadKey;
         loc.peerName = peerName;
         loc.peerEmail = groupChat ? acc.email : fTo;
-        loc.subject = fSubject;
+        loc.subject = "";
         loc.date = System.currentTimeMillis();
         String body;
         boolean voiceOnly = fAtts.size() == 1 && looksVoice(fAtts.get(0));

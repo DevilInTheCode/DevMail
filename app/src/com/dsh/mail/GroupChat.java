@@ -396,14 +396,42 @@ public final class GroupChat {
     }
 
     public static String reactionBody(String targetMsgid, String emoji) {
+        return reactionBody(targetMsgid, emoji, 0, false, "");
+    }
+
+    /**
+     * Реакция с контекстом исходного сообщения. Серверы (например, Gmail)
+     * умеют переписывать Message-ID, поэтому для старых писем получатель
+     * может найти цель по времени, автору и ключевому хешу первой строки.
+     * Старые версии просто игнорируют новые поля.
+     */
+    public static String reactionBody(String targetMsgid, String emoji,
+                                       long targetDate, boolean targetOutgoing,
+                                       String lineDigest) {
         try {
             JSONObject o = new JSONObject();
             o.put("r", targetMsgid == null ? "" : targetMsgid);
             o.put("e", emoji == null ? "" : emoji);
+            if (targetDate > 0) {
+                o.put("d", targetDate);
+                o.put("o", targetOutgoing);
+            }
+            if (lineDigest != null && lineDigest.length() > 0) {
+                o.put("h", lineDigest);
+            }
             return REACTION_PREFIX + o.toString();
         } catch (Exception e) {
             return "";
         }
+    }
+
+    /** Первая строка текста — устойчивая подсказка для старых реакций. */
+    public static String reactionLine(String body) {
+        if (body == null) return "";
+        String s = body.replace("\r\n", "\n").replace('\r', '\n');
+        int nl = s.indexOf('\n');
+        if (nl >= 0) s = s.substring(0, nl);
+        return s.trim();
     }
 
     public static boolean isInvite(String body) {
@@ -480,6 +508,9 @@ public final class GroupChat {
             DirectReaction r = new DirectReaction();
             r.target = o.optString("r", "");
             r.emoji = o.optString("e", "");
+            r.targetDate = o.optLong("d", 0);
+            r.targetOutgoing = o.optBoolean("o", false);
+            r.targetLineHash = o.optString("h", "");
             if (r.target.length() == 0) return null;
             return r;
         } catch (Exception e) {
@@ -595,5 +626,9 @@ public final class GroupChat {
     public static class DirectReaction {
         public String target = "";
         public String emoji = "";
+        /** Контекст цели для совместимости со старыми Message-ID. */
+        public long targetDate;
+        public boolean targetOutgoing;
+        public String targetLineHash = "";
     }
 }

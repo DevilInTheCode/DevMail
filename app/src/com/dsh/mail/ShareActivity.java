@@ -32,7 +32,6 @@ public class ShareActivity extends Activity {
     private final List<ChatItem> visible = new ArrayList<ChatItem>();
     private final ArrayList<String> paths = new ArrayList<String>();
     private String text;
-    private String subject;
     private String query = "";
     private ContactsAdapter adapter;
     private ListView list;
@@ -49,7 +48,6 @@ public class ShareActivity extends Activity {
 
         Intent in = getIntent();
         text = in.getStringExtra(Intent.EXTRA_TEXT);
-        subject = in.getStringExtra(Intent.EXTRA_SUBJECT);
         final ArrayList<Uri> uris = streams(in);
         if (uris.isEmpty() && (text == null || text.trim().length() == 0)) {
             Toast.makeText(this, L.t("Нечего отправить"), Toast.LENGTH_SHORT).show();
@@ -174,7 +172,6 @@ public class ShareActivity extends Activity {
     private void openCompose(String email) {
         Intent i = new Intent(this, ComposeActivity.class);
         i.putExtra("to", email);
-        if (subject != null && subject.length() > 0) i.putExtra("subject", subject);
         if (text != null && text.length() > 0) i.putExtra("body", text);
         i.putStringArrayListExtra("attach_paths", paths);
         startActivity(i);

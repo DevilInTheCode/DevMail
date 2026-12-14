@@ -10,6 +10,7 @@ import com.google.zxing.qrcode.QRCodeWriter;
 import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel;
 
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.util.HashMap;
 import java.util.Map;
@@ -17,6 +18,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import javax.crypto.Cipher;
+import javax.crypto.Mac;
 import javax.crypto.spec.GCMParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
 
@@ -255,6 +257,32 @@ public final class E2E {
     /** Шифрует старым форматом (для совместимости со старыми версиями). */
     public static String encryptBlock(String key, String plain) {
         return encryptBlock(key, plain, null, null);
+    }
+
+    /**
+     * Ключевой хеш первой строки сообщения. Нужен только для привязки
+     * старых реакций, когда сервер переписал Message-ID. Ключ деривируется
+     * отдельно от AES-ключа (доменное разделение), сам текст не передаётся.
+     */
+    public static String lineDigest(String key, String line) {
+        byte[] k = decodeKey(key);
+        if (k == null) return "";
+        try {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            md.update("DevMail reaction line\u0000".getBytes(StandardCharsets.UTF_8));
+            byte[] hk = md.digest(k);
+            Mac mac = Mac.getInstance("HmacSHA256");
+            mac.init(new SecretKeySpec(hk, "HmacSHA256"));
+            byte[] out = mac.doFinal((line == null ? "" : line).getBytes(StandardCharsets.UTF_8));
+            StringBuilder sb = new StringBuilder(out.length * 2);
+            for (byte b : out) {
+                sb.append(Character.forDigit((b >> 4) & 0xF, 16));
+                sb.append(Character.forDigit(b & 0xF, 16));
+            }
+            return sb.toString();
+        } catch (Throwable t) {
+            return "";
+        }
     }
 
     /**

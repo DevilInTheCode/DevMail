@@ -1251,6 +1251,9 @@ public class Db extends SQLiteOpenHelper {
                 if (k == null || keys.contains(k)) continue;
                 boolean phrase = needle.indexOf(' ') >= 0;
                 for (int i = 1; i <= 5; i++) {
+                    // Тема письма больше не используется и не должна светиться
+                    // в результатах поиска даже у старых записей.
+                    if (i == 3) continue;
                     String raw = c.isNull(i) ? null : c.getString(i);
                     if (raw == null) continue;
                     boolean hit = raw.toLowerCase(Locale.ROOT).contains(needle);
@@ -1323,35 +1326,25 @@ public class Db extends SQLiteOpenHelper {
                 if (blocked.contains(threadKey)) continue;
                 String peerName = c.getString(2);
                 String peerEmail = c.getString(3);
-                String subject = c.getString(4);
                 String snippet = c.getString(5);
                 String body = c.getString(6);
                 String display = null;
                 int hlStart = -1;
                 int hlEnd = -1;
-                int inSubject = indexOfIgnoreCase(flat(subject), needle);
-                if (inSubject >= 0) {
-                    String pre = L.t("Тема") + ": ";
-                    String f = flat(subject);
-                    display = pre + f;
-                    hlStart = pre.length() + inSubject;
-                    hlEnd = hlStart + needle.length();
-                } else {
-                    String f = flat(body);
-                    int off = indexOfIgnoreCase(f, needle);
-                    if (off < 0) {
-                        f = flat(snippet);
-                        off = indexOfIgnoreCase(f, needle);
-                    }
-                    if (off < 0) continue;
-                    int start = Math.max(0, off - 50);
-                    int end = Math.min(f.length(), off + needle.length() + 90);
-                    String pre = start > 0 ? "…" : "";
-                    String post = end < f.length() ? "…" : "";
-                    display = pre + f.substring(start, end) + post;
-                    hlStart = pre.length() + (off - start);
-                    hlEnd = hlStart + needle.length();
+                String f = flat(body);
+                int off = indexOfIgnoreCase(f, needle);
+                if (off < 0) {
+                    f = flat(snippet);
+                    off = indexOfIgnoreCase(f, needle);
                 }
+                if (off < 0) continue;
+                int start = Math.max(0, off - 50);
+                int end = Math.min(f.length(), off + needle.length() + 90);
+                String pre = start > 0 ? "…" : "";
+                String post = end < f.length() ? "…" : "";
+                display = pre + f.substring(start, end) + post;
+                hlStart = pre.length() + (off - start);
+                hlEnd = hlStart + needle.length();
                 ChatItem it = new ChatItem();
                 it.threadKey = threadKey;
                 it.messageId = id;
@@ -1728,8 +1721,7 @@ public class Db extends SQLiteOpenHelper {
                 String snip = text.replace('\n', ' ').replace('\r', ' ')
                         .replaceAll("\\s+", " ").trim();
                 if (snip.length() > 120) snip = snip.substring(0, 120) + "…";
-                updateGroupDecrypted(r.id, text, snip, senderName, sender,
-                        gm.name == null || gm.name.length() == 0 ? r.subject : gm.name,
+                updateGroupDecrypted(r.id, text, snip, senderName, sender, "",
                         gm.quoteAuthor, gm.quoteText);
                 fixed++;
             } else if (GroupChat.isDirectReaction(body)) {

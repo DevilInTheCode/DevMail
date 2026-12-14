@@ -32,7 +32,6 @@ public class ComposeActivity extends Activity {
     private List<Account> accounts = new ArrayList<Account>();
     private Spinner spinner;
     private EditText to;
-    private EditText subject;
     private EditText body;
     private TextView attachName;
     private LinearLayout attachBox;
@@ -55,7 +54,6 @@ public class ComposeActivity extends Activity {
         }
         spinner = (Spinner) findViewById(R.id.spinnerAccount);
         to = (EditText) findViewById(R.id.to);
-        subject = (EditText) findViewById(R.id.subject);
         body = (EditText) findViewById(R.id.body);
         attachName = (TextView) findViewById(R.id.attachName);
         attachBox = (LinearLayout) findViewById(R.id.attachBox);
@@ -94,23 +92,14 @@ public class ComposeActivity extends Activity {
         if (presetBody != null && presetBody.length() > 0) body.setText(presetBody);
         String presetTo = getIntent().getStringExtra("to");
         if (presetTo != null && presetTo.length() > 0) to.setText(presetTo);
-        String presetSubject = getIntent().getStringExtra("subject");
-        if (presetSubject != null && presetSubject.length() > 0) subject.setText(presetSubject);
-
         String fwdBody = getIntent().getStringExtra("fwd_body");
         if (fwdBody != null) {
-            String fwdSubject = getIntent().getStringExtra("fwd_subject");
             String fwdFrom = getIntent().getStringExtra("fwd_from");
             StringBuilder sb = new StringBuilder(L.t("\n\n---------- Пересланное сообщение ----------\n"));
             if (fwdFrom != null) sb.append(L.t("От: ")).append(fwdFrom).append('\n');
-            if (fwdSubject != null) sb.append(L.t("Тема: ")).append(fwdSubject).append('\n');
             sb.append('\n').append(fwdBody);
             body.setText(sb.toString());
             body.setSelection(0);
-            if (fwdSubject != null && fwdSubject.length() > 0) {
-                subject.setText(fwdSubject.toLowerCase().startsWith("fwd:")
-                        ? fwdSubject : "Fwd: " + fwdSubject);
-            }
         }
     }
 
@@ -243,7 +232,8 @@ public class ComposeActivity extends Activity {
         if (pos < 0 || pos >= accounts.size()) pos = 0;
         final Account acc = accounts.get(pos);
         final String fTo = addr;
-        final String fSubject = subject.getText().toString().trim();
+        // Тема не используется и не отправляется.
+        final String fSubject = "";
         final String fBody = body.getText().toString();
         final List<File> fAtt = new ArrayList<File>(pendingAttach);
         Toast.makeText(this, L.t("Отправка…"), Toast.LENGTH_SHORT).show();

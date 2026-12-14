@@ -44,6 +44,12 @@ import javax.mail.internet.MimeUtility;
  */
 public final class MailService {
 
+    /**
+     * Нейтральная тема для всех писем DevMail. Настоящие темы и имена чатов
+     * остаются только внутри зашифрованного конверта и в локальной базе.
+     */
+    public static final String WIRE_SUBJECT = "Отчёт сервера";
+
     private static final String TAG = "Mail";
     /** Допуск на расхождение часов: письма не старше этого не считаем «до установки». */
     private static final long SYNC_SKEW_MS = 2L * 24 * 60 * 60 * 1000;
@@ -610,11 +616,9 @@ public final class MailService {
         } catch (Exception ignored) {
         }
 
+        // Тема на проводе всегда нейтральная, а в локальной базе сообщения
+        // DevMail темы не хранят: название чата/собеседника живёт отдельно.
         String subject = "";
-        try {
-            subject = src.getSubject() == null ? "" : src.getSubject();
-        } catch (Exception ignored) {
-        }
 
         String groupHeader = hdr(src, "Chat-Group-ID").trim();
         if (groupHeader.length() > 0) groupMail[0] = true;
@@ -881,9 +885,6 @@ public final class MailService {
                 if (gm.sender.length() > 0) peerEmail = gm.sender;
                 if (gm.senderName.length() > 0) peerName = gm.senderName;
                 else if (peerName.length() == 0) peerName = peerEmail;
-                if (subject == null || subject.trim().length() == 0) {
-                    subject = gm.name == null ? L.t("Группа") : gm.name;
-                }
                 if (gm.reactionTarget.length() > 0) {
                     db.setReaction(a.id, gt, gm.reactionTarget, peerEmail, gm.reactionEmoji);
                     return true;
@@ -941,7 +942,8 @@ public final class MailService {
             GroupChat.DirectReaction r = GroupChat.parseDirectReaction(body);
             if (r != null) {
                 String reactor = outgoing ? a.email : peerEmail;
-                db.setReaction(a.id, msgThread, r.target, reactor, r.emoji);
+                String target = resolveDirectReactionTarget(db, msgThread, r, outgoing, chatKey);
+                db.setReaction(a.id, msgThread, target, reactor, r.emoji);
             }
             return true;
         }
@@ -1428,10 +1430,49 @@ public final class MailService {
             String snip = body.replace('\n', ' ').replace('\r', ' ')
                     .replaceAll("\\s+", " ").trim();
             if (snip.length() > 120) snip = snip.substring(0, 120) + "…";
-            db.updateGroupDecrypted(m.id, body, snip, senderName, sender,
-                    gm.name == null || gm.name.length() == 0 ? m.subject : gm.name,
+            db.updateGroupDecrypted(m.id, body, snip, senderName, sender, "",
                     gm.quoteAuthor, gm.quoteText);
         }
+    }
+
+    /**
+     * Старые реакции, отправленные до появления стабильного X-DevMail-Mid,
+     * ссылались на локальный Message-ID отправителя. Сервер мог его
+     * переписать, поэтому ищем сообщение в том же чате по времени, автору
+     * и ключевому хешу первой строки. Точное совпадение всегда в приоритете.
+     */
+    private static String resolveDirectReactionTarget(Db db, String threadKey,
+                                                      GroupChat.DirectReaction r,
+                                                      boolean reactionOutgoing,
+                                                      String chatKey) {
+        if (r == null || r.target == null || r.target.length() == 0) return "";
+        List<MailMessage> msgs = db.thread(threadKey);
+        if (msgs == null || msgs.isEmpty()) return r.target;
+        for (MailMessage m : msgs) {
+            if (m.msgid != null && m.msgid.equals(r.target)) return r.target;
+        }
+        if (r.targetDate <= 0) return r.target;
+        boolean wantOutgoing = reactionOutgoing ? r.targetOutgoing : !r.targetOutgoing;
+        boolean haveHash = r.targetLineHash != null && r.targetLineHash.length() > 0
+                && chatKey != null;
+        long window = haveHash ? 24L * 60 * 60 * 1000 : 10L * 60 * 1000;
+        MailMessage best = null;
+        long bestDiff = Long.MAX_VALUE;
+        for (MailMessage m : msgs) {
+            if (m == null || m.outgoing != wantOutgoing) continue;
+            if (m.msgid == null || m.msgid.length() == 0) continue;
+            long diff = Math.abs(m.date - r.targetDate);
+            if (diff > window) continue;
+            if (haveHash && !r.targetLineHash.equals(E2E.lineDigest(
+                    chatKey, GroupChat.reactionLine(m.body)))) {
+                continue;
+            }
+            if (diff < bestDiff) {
+                best = m;
+                bestDiff = diff;
+            }
+        }
+        return best == null ? r.target : best.msgid;
     }
 
     // ---------------- отправка ----------------
@@ -1502,7 +1543,8 @@ public final class MailService {
 
         // Сквозное шифрование: если с получателем согласован ключ и шифрование
         // включено, в письмо уходят только шифротексты — тело и все вложения
-        // (вложения как .txt-контейнеры). Тема остаётся открытой.
+        // (вложения как .txt-контейнеры). Тема всегда заменяется нейтральной
+        // обложкой WIRE_SUBJECT, поэтому название чата в неё не попадает.
         String peerForKey = to == null ? "" : to.trim();
         int ltKey = peerForKey.lastIndexOf('<');
         int gtKey = peerForKey.lastIndexOf('>');
@@ -1579,12 +1621,11 @@ public final class MailService {
         MimeMessage m = new MimeMessage(s);
         m.setFrom(new InternetAddress(a.email));
         m.setRecipients(Message.RecipientType.TO, InternetAddress.parse(to, false));
-        m.setSubject(subject == null ? "" : subject, "UTF-8");
+        m.setSubject(WIRE_SUBJECT, "UTF-8");
         m.setSentDate(new Date());
         m.setHeader("Message-ID", msgid);
         m.setHeader("X-DevMail-Mid", msgid);
         if (groupId != null && groupId.length() > 0) {
-            m.setHeader("Chat-Version", "1.0");
             m.setHeader("Chat-Group-ID", groupId);
             // Маска — общий настрой группы, но письма могут разойтись по
             // времени с приглашением. Кладём использованный seed в заголовок,
@@ -1740,7 +1781,7 @@ public final class MailService {
         m.msgid = msgid;
         m.threadKey = a.id + "|" + peer.toLowerCase(java.util.Locale.ROOT);
         m.peerEmail = peer;
-        m.subject = subject == null ? "" : subject;
+        m.subject = "";
         m.date = System.currentTimeMillis();
         String snip = body.replace('\n', ' ').replace('\r', ' ').replaceAll("\\s+", " ").trim();
         if (snip.length() > 120) snip = snip.substring(0, 120) + "…";

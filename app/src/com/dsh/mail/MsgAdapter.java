@@ -728,7 +728,9 @@ public class MsgAdapter extends BaseAdapter {
         }
         ImageView senderAvatar = (ImageView) v.findViewById(R.id.senderAvatar);
         if (senderAvatar != null) {
-            if (!out && authorKey.length() > 0) {
+            // Аватарка собеседника нужна только в группе, где по ней видно
+            // автора. В личном диалоге это лишний шум: там всего два человека.
+            if (!out && m.isGroup() && authorKey.length() > 0) {
                 Bitmap photo = Avatars.load(ctx, authorKey, dp(30));
                 if (photo == null) {
                     photo = Ui.letterBitmap(Ui.initials(who, authorKey), authorColor, dp(30));
@@ -850,7 +852,7 @@ public class MsgAdapter extends BaseAdapter {
         return v;
     }
 
-    /** Реакции: слева под сообщением, аватарки при 1–3 реакциях, дальше — счётчики. */
+    /** Реакции: в одной строке со временем сообщения, аватарки при 1–3 реакциях. */
     private void bindReactions(View v, MailMessage m) {
         LinearLayout box = (LinearLayout) v.findViewById(R.id.reactions);
         if (box == null) return;
@@ -879,10 +881,11 @@ public class MsgAdapter extends BaseAdapter {
             return;
         }
         int screen = ctx.getResources().getDisplayMetrics().widthPixels;
-        // Пузырь уже съедает отступы и аватарку, поэтому строка реакций не
-        // должна занимать всю ширину экрана — иначе её правый край обрежется.
-        int maxW = Math.min(screen - dp(120), dp(260));
-        if (maxW < dp(140)) maxW = dp(140);
+        // Реакции теперь стоят в одной строке со временем: прикидываем их
+        // максимальную ширину, оставляя место на дату и время, чтобы правый
+        // край пузыря не обрезался.
+        int maxW = Math.min(screen - dp(180), dp(240));
+        if (maxW < dp(120)) maxW = dp(120);
         LinearLayout row = null;
         int rowW = 0;
         for (Map.Entry<String, List<Reaction>> en : groups.entrySet()) {

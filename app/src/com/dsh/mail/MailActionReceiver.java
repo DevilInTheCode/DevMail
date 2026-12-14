@@ -74,8 +74,7 @@ public class MailActionReceiver extends BroadcastReceiver {
                         if (g == null) throw new Exception(L.t("Групповой чат не настроен"));
                         String to = GroupChat.join(GroupChat.recipients(db, a, g));
                         if (to.length() == 0) throw new Exception(L.t("В чате нет участников"));
-                        String subject = g.name == null || g.name.trim().length() == 0
-                                ? L.t("Группа") : g.name;
+                        String subject = "";
                         MailMessage loc = new MailMessage();
                         loc.accountId = a.id;
                         loc.folder = "SENT";
@@ -83,7 +82,7 @@ public class MailActionReceiver extends BroadcastReceiver {
                         loc.threadKey = thread;
                         loc.peerName = g.name;
                         loc.peerEmail = a.email;
-                        loc.subject = subject;
+                        loc.subject = "";
                         loc.date = System.currentTimeMillis();
                         loc.snippet = body.replace('\n', ' ').replace('\r', ' ').trim();
                         loc.body = body;
@@ -106,9 +105,7 @@ public class MailActionReceiver extends BroadcastReceiver {
                         Notifier.cancelThread(ctx, thread);
                         return;
                     }
-                    String subject = db.lastSubject(thread);
-                    if (subject == null) subject = "";
-                    if (!subject.toLowerCase(java.util.Locale.US).startsWith("re:")) subject = "Re: " + subject;
+                    String subject = "";
                     String to = email == null ? "" : email;
                     if (to.length() == 0) throw new Exception(L.t("не известен адрес собеседника"));
                     MailService.send(ctx, db, a, to, subject, body, (File) null, "", "", 0);

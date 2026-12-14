@@ -51,11 +51,14 @@
             android:hint="Кому: адрес"
             android:inputType="textEmailAddress" />
 
+        <!-- Тема письма в DevMail не используется: её заменяет нейтральная
+             обложка на сервере, а в локальной истории темы нет. -->
         <EditText
             android:id="@+id/subject"
             style="@style/Field"
             android:hint="Тема"
-            android:inputType="textCapSentences" />
+            android:inputType="textCapSentences"
+            android:visibility="gone" />
 
         <EditText
             android:id="@+id/body"
