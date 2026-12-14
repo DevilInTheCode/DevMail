@@ -264,7 +264,7 @@ public final class MailService {
 
             long since = syncSince(ctx, db, a);
             log(db, quiet, L.t("Старт"), a.email + " → " + found.inbox + L.t(", папок: ") + found.all.size());
-            Folder opened = openAny(store, found.inboxCandidates());
+            Folder opened = openAny(store, found.inboxCandidates(), true);
             if (opened == null) {
                 r.error = L.t("не нашёл папку входящих. Папки на сервере: ") + found.describe();
                 log(db, quiet, L.t("Ошибка"), r.error);
@@ -314,11 +314,27 @@ public final class MailService {
     }
 
     static Folder openAny(Store store, String[] candidates) {
+        return openAny(store, candidates, false);
+    }
+
+    /**
+     * Синхронизации нужна папка на запись: групповые письма после разбора
+     * удаляются с сервера. Если сервер запрещает запись, работаем только на чтение.
+     */
+    static Folder openAny(Store store, String[] candidates, boolean readWrite) {
         for (String name : candidates) {
             if (name == null) continue;
             try {
                 Folder f = store.getFolder(name);
                 if (f == null) continue;
+                if (readWrite) {
+                    try {
+                        f.open(Folder.READ_WRITE);
+                        return f;
+                    } catch (Exception rw) {
+                        Log.w(TAG, "open rw " + name + ": " + rw);
+                    }
+                }
                 f.open(Folder.READ_ONLY);
                 return f;
             } catch (Exception e) {
@@ -392,6 +408,7 @@ public final class MailService {
                 + (incremental ? L.t(", новых UID: ") + msgs.length : L.t(", читаю ") + msgs.length));
         int logged = 0;
         boolean anyFail = false;
+        boolean anyDeleted = false;
         long maxUid = lastUid;
         for (Message m : msgs) {
             long uid = 0;
@@ -402,7 +419,14 @@ public final class MailService {
             if (uid <= 0) continue;
             if (uid > maxUid) maxUid = uid;
             long knownId = db.messageId(a.id, folderName, uid);
-            if (knownId > 0 && !db.needsPeerRepair(knownId)) continue;
+            if (knownId > 0 && !db.needsPeerRepair(knownId)) {
+                // Ранее полученные групповые письма тоже убираем с сервера.
+                if (folderKind == FOLDER_INBOX && db.isGroupMessage(knownId)
+                        && markDeleted(m)) {
+                    anyDeleted = true;
+                }
+                continue;
+            }
             // Старые письма (до первого запуска) не качаем и не перечитываем:
             // иначе каждый синк заново тянул годовалые письма и забивал журнал.
             // Запас в двое суток: часы сервера и телефона расходятся, и свежее
@@ -413,10 +437,15 @@ public final class MailService {
             }
             boolean repair = knownId > 0;
             if (repair && r.repaired >= 30) continue;
+            boolean[] groupMail = new boolean[]{false};
             try {
-                if (storeMessage(ctx, db, a, m, folderName, uid, quiet, knownId, folderKind)) {
+                if (storeMessage(ctx, db, a, m, folderName, uid, quiet, knownId, folderKind, groupMail)) {
                     if (repair) r.repaired++;
                     else r.added++;
+                }
+                // Групповая переписка хранится только в приложении.
+                if (folderKind == FOLDER_INBOX && groupMail[0] && markDeleted(m)) {
+                    anyDeleted = true;
                 }
                 // Небольшая пауза между скачиваниями: почтовые сервисы
                 // ограничивают частоту запросов, без неё синхронизация
@@ -439,6 +468,13 @@ public final class MailService {
                     log(db, quiet, L.t("Ошибка письма"), "uid " + uid + ": " + e.getClass().getSimpleName()
                             + ": " + e.getMessage());
                 }
+            }
+        }
+        if (anyDeleted) {
+            try {
+                f.expunge();
+            } catch (Exception e) {
+                Log.w(TAG, "expunge group: " + e);
             }
         }
         if (!anyFail && maxUid > lastUid) {
@@ -481,8 +517,24 @@ public final class MailService {
         }
     }
 
+    private static boolean voiceOnly(java.util.List<AttachmentInfo> atts) {
+        return atts != null && atts.size() == 1 && atts.get(0) != null
+                && atts.get(0).isVoice();
+    }
+
+    private static boolean markDeleted(Message m) {
+        try {
+            m.setFlag(Flags.Flag.DELETED, true);
+            return true;
+        } catch (Exception e) {
+            Log.w(TAG, "mark deleted: " + e);
+            return false;
+        }
+    }
+
     private static boolean storeMessage(Context ctx, Db db, Account a, Message m, String folder, long uid,
-                                       boolean quiet, long existingId, int folderKind) throws Exception {
+                                       boolean quiet, long existingId, int folderKind,
+                                       boolean[] groupMail) throws Exception {
         String msgid = null;
         try {
             String[] h = m.getHeader("Message-ID");
@@ -546,6 +598,18 @@ public final class MailService {
             if (rm != null) src = rm;
         }
 
+        // Свой идентификатор DevMail: некоторые серверы (например, Gmail)
+        // переписывают Message-ID при отправке. Реакции ссылаются на это
+        // значение, поэтому у отправителя и получателей оно должно совпадать.
+        try {
+            String[] mid = src.getHeader("X-DevMail-Mid");
+            if (mid != null && mid.length > 0 && mid[0] != null
+                    && mid[0].trim().length() > 0) {
+                msgid = mid[0].trim();
+            }
+        } catch (Exception ignored) {
+        }
+
         String subject = "";
         try {
             subject = src.getSubject() == null ? "" : src.getSubject();
@@ -553,6 +617,7 @@ public final class MailService {
         }
 
         String groupHeader = hdr(src, "Chat-Group-ID").trim();
+        if (groupHeader.length() > 0) groupMail[0] = true;
         MailGroup headerGroup = groupHeader.length() > 0
                 ? db.groupByGroupId(a.id, groupHeader) : null;
         String groupThread0 = groupHeader.length() > 0
@@ -676,8 +741,10 @@ public final class MailService {
         }
         if (body.length() == 0) {
             if (!atts.isEmpty()) {
-                body = "\uD83D\uDCE4 " + atts.get(0).name;
-                if (atts.size() > 1) body += " +" + (atts.size() - 1);
+                if (!voiceOnly(atts)) {
+                    body = "\uD83D\uDCE4 " + atts.get(0).name;
+                    if (atts.size() > 1) body += " +" + (atts.size() - 1);
+                }
             } else {
                 body = L.t("(пустое сообщение)");
             }
@@ -726,8 +793,10 @@ public final class MailService {
                 body = decoded;
                 if (body.length() == 0) {
                     if (!atts.isEmpty()) {
-                        body = "\uD83D\uDCE4 " + atts.get(0).name;
-                        if (atts.size() > 1) body += " +" + (atts.size() - 1);
+                        if (!voiceOnly(atts)) {
+                            body = "\uD83D\uDCE4 " + atts.get(0).name;
+                            if (atts.size() > 1) body += " +" + (atts.size() - 1);
+                        }
                     } else {
                         body = L.t("(пустое сообщение)");
                     }
@@ -765,6 +834,7 @@ public final class MailService {
                     groupThread0 = gt0;
                     msgThread = gt0;
                     chatKey = db.chatKey(gt0);
+                    groupMail[0] = true;
                     if (!enc) enc = true;
                 }
             }
@@ -789,6 +859,10 @@ public final class MailService {
             } else {
                 String gt = GroupChat.threadKey(a.id, gm.groupId);
                 msgThread = gt;
+                // Шифрование группы — не пользовательская опция. Если раньше
+                // его выключили, включаем снова, иначе групповые письма
+                // (в том числе реакции) молча отбрасывались.
+                db.setEncEnabled(gt, true);
                 MailGroup g = db.group(gt);
                 if (g == null) {
                     db.saveGroup(gt, a.id, gm.groupId, gm.name);
@@ -882,6 +956,9 @@ public final class MailService {
         }
 
         String snippet = body.replace('\n', ' ').replace('\r', ' ').replaceAll("\\s+", " ");
+        if (snippet.trim().length() == 0 && voiceOnly(atts)) {
+            snippet = "🎤 " + L.t("Голосовое сообщение");
+        }
         if (snippet.length() > 120) snippet = snippet.substring(0, 120) + "…";
 
         long date = 0;
@@ -1394,9 +1471,11 @@ public final class MailService {
         if (cryptThread == null || cryptThread.length() == 0) {
             throw new Exception(L.t("Групповой чат не настроен"));
         }
-        if (db.chatKey(cryptThread) == null || !db.encEnabled(cryptThread)) {
+        if (db.chatKey(cryptThread) == null) {
             throw new Exception(L.t("Нет общего ключа группы"));
         }
+        // В группе шифрование обязательно: выключить его нельзя.
+        if (!db.encEnabled(cryptThread)) db.setEncEnabled(cryptThread, true);
         String groupThread = cryptThread;
         return sendInternal(ctx, db, a, to, subject, body, attach, "", "", localId,
                 groupThread, groupId);
@@ -1503,6 +1582,7 @@ public final class MailService {
         m.setSubject(subject == null ? "" : subject, "UTF-8");
         m.setSentDate(new Date());
         m.setHeader("Message-ID", msgid);
+        m.setHeader("X-DevMail-Mid", msgid);
         if (groupId != null && groupId.length() > 0) {
             m.setHeader("Chat-Version", "1.0");
             m.setHeader("Chat-Group-ID", groupId);
@@ -1581,7 +1661,9 @@ public final class MailService {
             }
         }
 
-        if (deleteSentEnabled(ctx)) {
+        // Из группового чата копия отправленного письма на сервере не нужна:
+        // история живёт в приложении, а сервер не должен хранить переписку.
+        if (deleteSentEnabled(ctx) || (groupId != null && groupId.length() > 0)) {
             try {
                 deleteSentFromServer(a, msgid);
                 db.log(L.t("Отправленные"), L.t("Копия удалена с сервера: ") + msgid);
@@ -1624,6 +1706,9 @@ public final class MailService {
             sf.open(Folder.READ_WRITE);
             try {
                 Message[] hit = sf.search(new javax.mail.search.HeaderTerm("Message-ID", msgid));
+                if (hit.length == 0) {
+                    hit = sf.search(new javax.mail.search.HeaderTerm("X-DevMail-Mid", msgid));
+                }
                 if (hit.length == 0) return;
                 for (Message m : hit) m.setFlag(Flags.Flag.DELETED, true);
                 sf.expunge();

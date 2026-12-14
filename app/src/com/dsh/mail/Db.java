@@ -449,6 +449,20 @@ public class Db extends SQLiteOpenHelper {
         }
     }
 
+    /** Письмо относится к групповому чату: его можно убирать с сервера. */
+    public boolean isGroupMessage(long id) {
+        Cursor c = getReadableDatabase().rawQuery(
+                "SELECT thread_key FROM messages WHERE id=? LIMIT 1",
+                new String[]{String.valueOf(id)});
+        try {
+            return c.moveToFirst() && GroupChat.isGroupThread(c.getString(0));
+        } catch (Exception ignored) {
+            return false;
+        } finally {
+            c.close();
+        }
+    }
+
     /** У письма не распознан адрес отправителя — его надо перечитать с сервера. */
     public boolean peerMissing(long id) {
         Cursor c = getReadableDatabase().rawQuery(

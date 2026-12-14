@@ -87,6 +87,8 @@ public class MsgAdapter extends BaseAdapter {
     private OnDoubleTap onDoubleTap;
     private Map<Long, List<AttachmentInfo>> atts = new HashMap<Long, List<AttachmentInfo>>();
     private Map<String, List<Reaction>> reactions = new HashMap<String, List<Reaction>>();
+    /** Имена участников для подписей у аватарок реакций. */
+    private Map<String, String> reactionNames = new HashMap<String, String>();
     private final Set<Long> downloading = new HashSet<Long>();
     private final Map<Long, Integer> downloadPercent = new HashMap<Long, Integer>();
     private long highlightId;
@@ -125,6 +127,16 @@ public class MsgAdapter extends BaseAdapter {
 
     public void setReactions(Map<String, List<Reaction>> map) {
         reactions = map == null ? new HashMap<String, List<Reaction>>() : map;
+    }
+
+    public void setReactionNames(Map<String, String> map) {
+        reactionNames = new HashMap<String, String>();
+        if (map == null) return;
+        for (Map.Entry<String, String> en : map.entrySet()) {
+            if (en.getKey() == null) continue;
+            reactionNames.put(en.getKey().trim().toLowerCase(java.util.Locale.ROOT),
+                    en.getValue() == null ? "" : en.getValue());
+        }
     }
 
     private int dp(float v) {
@@ -185,7 +197,9 @@ public class MsgAdapter extends BaseAdapter {
             }
             if (a.isAudio()) {
                 if (a.downloaded()) {
-                    VoiceView vv = new VoiceView(ctx, a.path, a.emoji(), a.name);
+                    // У голосового имя файла — техническое, пользователю оно не нужно.
+                    VoiceView vv = new VoiceView(ctx, a.path, a.emoji(),
+                            a.isVoice() ? null : a.name);
                     LinearLayout.LayoutParams vlp = new LinearLayout.LayoutParams(
                             dp(230), ViewGroup.LayoutParams.WRAP_CONTENT);
                     vlp.topMargin = dp(4);
@@ -315,8 +329,12 @@ public class MsgAdapter extends BaseAdapter {
         title.setTextColor(Ui.attr(ctx, R.attr.c_text));
         title.setSingleLine(true);
         title.setEllipsize(TextUtils.TruncateAt.END);
-        // У всех вложений одна подпись — имя файла (получатель видит именно его).
-        title.setText(a.name == null || a.name.length() == 0 ? L.t("Файл") : a.name);
+        if (a.isVoice()) {
+            title.setText(L.t("Голосовое сообщение"));
+        } else {
+            // У остальных вложений подпись — имя файла.
+            title.setText(a.name == null || a.name.length() == 0 ? L.t("Файл") : a.name);
+        }
         texts.addView(title);
 
         String size = a.prettySize();
@@ -397,6 +415,21 @@ public class MsgAdapter extends BaseAdapter {
         downloading.remove(attachmentId);
         downloadPercent.remove(attachmentId);
         notifyDataSetChanged();
+    }
+
+    /** Старые голосовые могли сохранить в тексте техническое имя файла. */
+    private boolean isVoiceFilenameCaption(String text, List<AttachmentInfo> list) {
+        if (text == null || list == null || list.isEmpty()) return false;
+        String s = text.trim();
+        if (s.length() == 0) return false;
+        for (AttachmentInfo a : list) {
+            if (a == null || !a.isVoice()) continue;
+            String n = a.name == null ? "" : a.name.trim();
+            if (n.length() > 0 && (s.equals("🎤 " + n) || s.equals("📤 " + n))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private String fileIcon(AttachmentInfo a) {
@@ -742,7 +775,8 @@ public class MsgAdapter extends BaseAdapter {
         boolean hasAtts = atts.get(m.id) != null && !atts.get(m.id).isEmpty();
         String empty = L.t("(пустое сообщение)");
         boolean protocol = GroupChat.isProtocolBody(m.body == null ? "" : m.body);
-        body.setVisibility(protocol || (hasAtts
+        boolean voiceCaption = isVoiceFilenameCaption(text.toString(), atts.get(m.id));
+        body.setVisibility(protocol || voiceCaption || (hasAtts
                 && (text.length() == 0 || empty.equals(text.toString())))
                 ? View.GONE : View.VISIBLE);
         body.setBackgroundResource(needle.length() == 0 && highlightId != 0 && m.id == highlightId
@@ -789,34 +823,7 @@ public class MsgAdapter extends BaseAdapter {
                 state.setTextColor(Ui.attr(ctx, R.attr.c_text2));
             }
         }
-        TextView reactionsView = (TextView) v.findViewById(R.id.reactions);
-        if (reactionsView != null) {
-            List<Reaction> rs = m.msgid == null || m.msgid.length() == 0
-                    ? null : reactions.get(m.msgid);
-            if (rs == null || rs.isEmpty()) {
-                reactionsView.setVisibility(View.GONE);
-            } else {
-                LinkedHashMap<String, Integer> counts = new LinkedHashMap<String, Integer>();
-                for (Reaction rr : rs) {
-                    if (rr == null || rr.emoji == null || rr.emoji.length() == 0) continue;
-                    Integer old = counts.get(rr.emoji);
-                    counts.put(rr.emoji, old == null ? 1 : old + 1);
-                }
-                StringBuilder sb = new StringBuilder();
-                for (Map.Entry<String, Integer> en : counts.entrySet()) {
-                    if (sb.length() > 0) sb.append(' ');
-                    sb.append(en.getKey());
-                    if (en.getValue() != null && en.getValue() > 1) {
-                        sb.append(' ').append(en.getValue());
-                    }
-                }
-                reactionsView.setText(sb.toString());
-                reactionsView.setVisibility(sb.length() == 0 ? View.GONE : View.VISIBLE);
-                reactionsView.setOnClickListener(x -> {
-                    if (onReaction != null) onReaction.onReaction(m);
-                });
-            }
-        }
+        bindReactions(v, m);
         GestureDetector gd = new GestureDetector(ctx,
                 new GestureDetector.SimpleOnGestureListener() {
                     @Override
@@ -841,6 +848,145 @@ public class MsgAdapter extends BaseAdapter {
         if (bubble != null) bubble.setOnTouchListener(tap);
         if (body != null) body.setOnTouchListener(tap);
         return v;
+    }
+
+    /** Реакции: слева под сообщением, аватарки при 1–3 реакциях, дальше — счётчики. */
+    private void bindReactions(View v, MailMessage m) {
+        LinearLayout box = (LinearLayout) v.findViewById(R.id.reactions);
+        if (box == null) return;
+        box.removeAllViews();
+        List<Reaction> rs = m.msgid == null || m.msgid.length() == 0
+                ? null : reactions.get(m.msgid);
+        if (rs == null || rs.isEmpty()) {
+            box.setVisibility(View.GONE);
+            return;
+        }
+        LinkedHashMap<String, List<Reaction>> groups =
+                new LinkedHashMap<String, List<Reaction>>();
+        int total = 0;
+        for (Reaction r : rs) {
+            if (r == null || r.emoji == null || r.emoji.length() == 0) continue;
+            List<Reaction> list = groups.get(r.emoji);
+            if (list == null) {
+                list = new ArrayList<Reaction>();
+                groups.put(r.emoji, list);
+            }
+            list.add(r);
+            total++;
+        }
+        if (total == 0) {
+            box.setVisibility(View.GONE);
+            return;
+        }
+        int screen = ctx.getResources().getDisplayMetrics().widthPixels;
+        // Пузырь уже съедает отступы и аватарку, поэтому строка реакций не
+        // должна занимать всю ширину экрана — иначе её правый край обрежется.
+        int maxW = Math.min(screen - dp(120), dp(260));
+        if (maxW < dp(140)) maxW = dp(140);
+        LinearLayout row = null;
+        int rowW = 0;
+        for (Map.Entry<String, List<Reaction>> en : groups.entrySet()) {
+            final List<Reaction> reactors = en.getValue();
+            View pill = total <= 3
+                    ? avatarPill(en.getKey(), reactors)
+                    : countPill(en.getKey(), reactors.size());
+            pill.setOnClickListener(x -> {
+                if (onReaction != null) onReaction.onReaction(m);
+            });
+            pill.measure(View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+                    View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+            int w = pill.getMeasuredWidth();
+            if (row == null || (row.getChildCount() > 0 && rowW + w + dp(4) > maxW)) {
+                row = new LinearLayout(ctx);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                rlp.bottomMargin = dp(3);
+                box.addView(row, rlp);
+                rowW = 0;
+            }
+            LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            plp.rightMargin = dp(4);
+            row.addView(pill, plp);
+            rowW += w + dp(4);
+        }
+        box.setVisibility(View.VISIBLE);
+    }
+
+    private View basePill() {
+        LinearLayout pill = new LinearLayout(ctx);
+        pill.setOrientation(LinearLayout.HORIZONTAL);
+        pill.setGravity(Gravity.CENTER_VERTICAL);
+        pill.setBackgroundResource(R.drawable.reaction_bg);
+        pill.setMinimumHeight(dp(24));
+        pill.setPadding(dp(6), dp(2), dp(7), dp(2));
+        pill.setClickable(true);
+        return pill;
+    }
+
+    private View countPill(String emoji, int count) {
+        TextView pill = new TextView(ctx);
+        pill.setText(emoji + " " + count);
+        pill.setTextSize(13);
+        pill.setTextColor(Ui.attr(ctx, R.attr.c_text));
+        pill.setGravity(Gravity.CENTER);
+        pill.setBackgroundResource(R.drawable.reaction_bg);
+        pill.setMinimumHeight(dp(24));
+        pill.setPadding(dp(6), dp(2), dp(7), dp(2));
+        pill.setClickable(true);
+        return pill;
+    }
+
+    private View avatarPill(final String emoji, List<Reaction> reactors) {
+        final LinearLayout pill = (LinearLayout) basePill();
+        TextView e = new TextView(ctx);
+        e.setText(emoji);
+        e.setTextSize(13);
+        e.setTextColor(Ui.attr(ctx, R.attr.c_text));
+        pill.addView(e);
+        int n = Math.min(3, reactors.size());
+        if (n > 0) {
+            FrameLayout stack = new FrameLayout(ctx);
+            int step = dp(13);
+            FrameLayout.LayoutParams slp = new FrameLayout.LayoutParams(
+                    dp(20) + (n - 1) * step, dp(20));
+            slp.leftMargin = dp(4);
+            pill.addView(stack, slp);
+            for (int i = 0; i < n; i++) {
+                Reaction rr = reactors.get(i);
+                View av = reactionAvatar(rr == null ? "" : rr.reactor);
+                FrameLayout.LayoutParams alp = new FrameLayout.LayoutParams(dp(20), dp(20));
+                alp.leftMargin = i * step;
+                stack.addView(av, alp);
+            }
+        }
+        return pill;
+    }
+
+    private View reactionAvatar(String email) {
+        String key = email == null ? "" : email.trim().toLowerCase(java.util.Locale.ROOT);
+        String name = reactionNames.get(key);
+        String label = name != null && name.trim().length() > 0 ? name : email;
+        Bitmap bm = key.length() == 0 ? null : Avatars.load(ctx, key, dp(20));
+        if (bm != null) {
+            ImageView iv = new ImageView(ctx);
+            iv.setImageBitmap(bm);
+            iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            iv.setBackground(Ui.circle(Ui.attr(ctx, R.attr.c_chip)));
+            iv.setPadding(dp(1), dp(1), dp(1), dp(1));
+            iv.setContentDescription(label);
+            return iv;
+        }
+        TextView tv = new TextView(ctx);
+        String ini = Ui.initials(name, email);
+        tv.setText(ini.length() > 0 ? ini.substring(0, 1) : "?");
+        tv.setTextSize(9);
+        tv.setTextColor(Color.WHITE);
+        tv.setGravity(Gravity.CENTER);
+        tv.setBackground(Ui.circle(Ui.avatarColor(email)));
+        tv.setContentDescription(label);
+        return tv;
     }
 
     /** Подсветка найденного слова внутри текста пузыря (не всего сообщения). */

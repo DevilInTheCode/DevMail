@@ -210,6 +210,8 @@ public class ChatActivity extends Activity {
 
         groupChat = GroupChat.isGroupThread(threadKey);
         group = groupChat ? db.group(threadKey) : null;
+        // В группе шифрование не отключается: это свойство самой беседы.
+        if (groupChat) db.setEncEnabled(threadKey, true);
         if (groupChat && group != null && group.name != null && group.name.trim().length() > 0) {
             peerName = group.name;
         }
@@ -502,8 +504,6 @@ public class ChatActivity extends Activity {
         if (groupChat) {
             items.add(L.t("Участники"));
             actions.add("info");
-            items.add(L.t("Добавить участников"));
-            actions.add("add");
         }
         items.add(pinned ? L.t("Открепить") : L.t("Закрепить"));
         actions.add("pin");
@@ -521,20 +521,23 @@ public class ChatActivity extends Activity {
         }
         items.add(L.t("Очистить диалог"));
         actions.add("clear");
-        items.add(L.t("Экспорт переписки"));
-        actions.add("export");
-        items.add(L.t("Шифрование") + (encOn() ? " 🔒" : ""));
-        actions.add("enc");
+        if (!groupChat) {
+            items.add(L.t("Экспорт переписки"));
+            actions.add("export");
+        }
+        if (groupChat) {
+            items.add(L.t("Маскировка"));
+            actions.add("enc");
+        } else {
+            items.add(L.t("Шифрование") + (encOn() ? " 🔒" : ""));
+            actions.add("enc");
+        }
         new AlertDialog.Builder(this)
                 .setTitle(peerName)
                 .setItems(items.toArray(new String[0]), (d, w) -> {
                     String act = actions.get(w);
                     if ("info".equals(act)) {
                         showContactCard();
-                    } else if ("add".equals(act)) {
-                        Intent i = new Intent(this, GroupCreateActivity.class);
-                        i.putExtra("add_thread", threadKey);
-                        startActivity(i);
                     } else if ("pin".equals(act)) {
                         db.setPinned(threadKey, !pinned);
                         Toast.makeText(this, L.t(!pinned ? "Чат закреплён" : "Чат откреплён"),
@@ -613,11 +616,14 @@ public class ChatActivity extends Activity {
 
     private void showEncMenu() {
         final String key = db.chatKey(threadKey);
-        final boolean on = key != null && db.encEnabled(threadKey);
+        final boolean on = key != null && (groupChat || db.encEnabled(threadKey));
         View v = getLayoutInflater().inflate(R.layout.dialog_enc, null);
         final android.widget.Switch sw = (android.widget.Switch) v.findViewById(R.id.encSwitch);
         sw.setText(L.t("Шифрование"));
         sw.setChecked(on);
+        // В группе шифрование является свойством беседы, а не переключателем:
+        // убрать его нельзя, доступна только смена маскировки.
+        sw.setVisibility(groupChat ? View.GONE : View.VISIBLE);
         sw.setOnCheckedChangeListener((btn, checked) -> {
             String k = db.chatKey(threadKey);
             if (k == null) {
@@ -773,7 +779,7 @@ public class ChatActivity extends Activity {
         });
 
         encDialog = new AlertDialog.Builder(this)
-                .setTitle(L.t("Шифрование"))
+                .setTitle(L.t(groupChat ? "Маскировка" : "Шифрование"))
                 .setView(v)
                 .setNegativeButton(L.t("Закрыть"), null)
                 .create();
@@ -1346,6 +1352,30 @@ public class ChatActivity extends Activity {
                 .show();
     }
 
+    private Map<String, String> reactionNameMap() {
+        Map<String, String> names = new HashMap<String, String>();
+        Account acc = db.account(accountId);
+        String selfName = acc == null ? "" : acc.label;
+        if (group != null) {
+            for (MailGroup.Member mem : db.groupMembers(threadKey)) {
+                if (mem == null || mem.email == null || mem.email.trim().length() == 0) continue;
+                String nm = mem.name == null ? "" : mem.name.trim();
+                names.put(mem.email.trim().toLowerCase(Locale.ROOT),
+                        nm.length() > 0 ? nm : mem.email.trim());
+                if (acc != null && mem.email.trim().equalsIgnoreCase(acc.email)) selfName = nm;
+            }
+        }
+        if (acc != null && acc.email != null && acc.email.trim().length() > 0) {
+            names.put(acc.email.trim().toLowerCase(Locale.ROOT),
+                    selfName == null ? "" : selfName.trim());
+        }
+        if (!groupChat && peerEmail != null && peerEmail.trim().length() > 0) {
+            names.put(peerEmail.trim().toLowerCase(Locale.ROOT),
+                    peerName == null ? peerEmail.trim() : peerName.trim());
+        }
+        return names;
+    }
+
     private void load() {
         if (searching && chatSearchInput != null
                 && chatSearchInput.getText().toString().trim().length() > 0) {
@@ -1372,6 +1402,7 @@ public class ChatActivity extends Activity {
         adapter.setHighlight(0);
         adapter.setReadMark(readMark);
         adapter.setReactions(db.reactions(threadKey));
+        adapter.setReactionNames(reactionNameMap());
         adapter.setMessages(msgs, map, newMark);
         list.post(new Runnable() {
             @Override
@@ -3367,11 +3398,12 @@ public class ChatActivity extends Activity {
         loc.subject = fSubject;
         loc.date = System.currentTimeMillis();
         String body;
+        boolean voiceOnly = fAtts.size() == 1 && looksVoice(fAtts.get(0));
         if (fText.length() > 0) {
             body = fText;
         } else if (fAtts.size() == 1) {
-            // Как в почте у получателя: подпись — имя файла, без типовых фраз.
-            body = fileEmoji(fAtts.get(0)) + " " + fAtts.get(0).getName();
+            // У голосовых техническое имя файла не показываем.
+            body = voiceOnly ? "" : fileEmoji(fAtts.get(0)) + " " + fAtts.get(0).getName();
         } else if (!fAtts.isEmpty()) {
             body = "📎 " + attachNames(fAtts);
         } else {
@@ -3379,6 +3411,9 @@ public class ChatActivity extends Activity {
         }
         loc.body = body;
         String snip = body.replace('\n', ' ').replace('\r', ' ').replaceAll("\\s+", " ").trim();
+        if (snip.length() == 0 && voiceOnly) {
+            snip = "🎤 " + L.t("Голосовое сообщение");
+        }
         if (snip.length() > 120) snip = snip.substring(0, 120) + "…";
         loc.snippet = snip;
         loc.seen = true;
