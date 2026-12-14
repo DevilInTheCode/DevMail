@@ -22,6 +22,10 @@ public class BgEditorActivity extends Activity {
     public static final String EXTRA_OUT = "out";
     /** Пропорции рамки обрезки (ширина/высота) — размер экрана. */
     public static final String EXTRA_ASPECT = "aspect";
+    /** Максимальная длинная сторона готового файла (по умолчанию 2000). */
+    public static final String EXTRA_MAX_SIDE = "max_side";
+    /** Качество JPEG (по умолчанию 90). */
+    public static final String EXTRA_QUALITY = "quality";
 
     private CropView crop;
     private TextView lblDark;
@@ -128,7 +132,13 @@ public class BgEditorActivity extends Activity {
             try {
                 Bitmap out = crop.result();
                 if (out == null) throw new Exception(L.t("не удалось обрезать"));
-                int max = 2000;
+                int max = getIntent() == null ? 2000
+                        : getIntent().getIntExtra(EXTRA_MAX_SIDE, 2000);
+                if (max < 64) max = 64;
+                int quality = getIntent() == null ? 90
+                        : getIntent().getIntExtra(EXTRA_QUALITY, 90);
+                if (quality < 55) quality = 55;
+                if (quality > 95) quality = 95;
                 int longSide = Math.max(out.getWidth(), out.getHeight());
                 if (longSide > max) {
                     float k = max / (float) longSide;
@@ -147,7 +157,7 @@ public class BgEditorActivity extends Activity {
                 File parent = f.getParentFile();
                 if (parent != null && !parent.exists()) parent.mkdirs();
                 FileOutputStream fos = new FileOutputStream(f);
-                out.compress(Bitmap.CompressFormat.JPEG, 90, fos);
+                out.compress(Bitmap.CompressFormat.JPEG, quality, fos);
                 fos.close();
                 out.recycle();
                 runOnUiThread(() -> {

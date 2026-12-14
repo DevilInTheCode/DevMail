@@ -598,7 +598,7 @@ public class Db extends SQLiteOpenHelper {
         List<MailMessage> out = new ArrayList<MailMessage>();
         Cursor c = getReadableDatabase().rawQuery(
                 "SELECT id,account_id,folder,uid,thread_key,peer_name,peer_email,subject,date,snippet,"
-                        + "body,seen,outgoing,raw_path,has_attach,quote_author,quote_text,state,html,enc"
+                        + "body,seen,outgoing,raw_path,has_attach,quote_author,quote_text,state,html,enc,msgid"
                         + " FROM messages WHERE thread_key=? ORDER BY date ASC",
                 new String[]{key});
         try {
@@ -612,7 +612,7 @@ public class Db extends SQLiteOpenHelper {
     public MailMessage message(long id) {
         Cursor c = getReadableDatabase().rawQuery(
                 "SELECT id,account_id,folder,uid,thread_key,peer_name,peer_email,subject,date,snippet,"
-                        + "body,seen,outgoing,raw_path,has_attach,quote_author,quote_text,state,html,enc"
+                        + "body,seen,outgoing,raw_path,has_attach,quote_author,quote_text,state,html,enc,msgid"
                         + " FROM messages WHERE id=?",
                 new String[]{String.valueOf(id)});
         try {
@@ -652,6 +652,7 @@ public class Db extends SQLiteOpenHelper {
         m.state = c.getInt(17);
         m.html = c.isNull(18) ? "" : c.getString(18);
         m.enc = c.getInt(19) == 1;
+        m.msgid = c.isNull(20) ? "" : c.getString(20);
         return m;
     }
 
@@ -1589,6 +1590,26 @@ public class Db extends SQLiteOpenHelper {
                 plain = Mask.tryDecode(key, seed, raws.get(i));
             }
             if (plain == null || plain.length() == 0) continue;
+            if (GroupChat.isDirectReaction(plain)) {
+                // Реакция, пришедшая до обмена ключом: применяем её к
+                // сообщению и убираем сам служебный конверт.
+                MailMessage row = message(ids.get(i).longValue());
+                GroupChat.DirectReaction dr = GroupChat.parseDirectReaction(plain);
+                if (row != null && dr != null) {
+                    String reactor = row.peerEmail;
+                    if (row.outgoing) {
+                        Account me = account(row.accountId);
+                        if (me != null && me.email != null) reactor = me.email;
+                    }
+                    setReaction(row.accountId, row.threadKey, dr.target, reactor, dr.emoji);
+                }
+                if (row != null) clearProtocolRow(row.id, row.hasAttach);
+                done++;
+                continue;
+            }
+            // Групповые конверты разбирает отдельный обработчик;
+            // здесь их нельзя показывать сырым JSON.
+            if (GroupChat.isProtocolBody(plain)) continue;
             String snip = plain.replace('\n', ' ').replace('\r', ' ').replaceAll("\\s+", " ").trim();
             if (snip.length() > 120) snip = snip.substring(0, 120) + "…";
             ContentValues v = new ContentValues();
@@ -1607,6 +1628,137 @@ public class Db extends SQLiteOpenHelper {
             }
         }
         return done;
+    }
+
+    private static class ProtocolRow {
+        long id;
+        long accountId;
+        String thread;
+        String peerEmail;
+        String peerName;
+        String subject;
+        String quoteAuthor;
+        String quoteText;
+        boolean hasAttach;
+        String body;
+        boolean outgoing;
+    }
+
+    /**
+     * До 6.8 некоторые служебные письма группы попадали в базу сырым JSON
+     * (например, после досрочной расшифровки в обход группового разбора).
+     * Убираем их из уже сохранённых сообщений: реальный текст достаём из
+     * конверта, реакции применяем, пустые служебные пузыри удаляем.
+     */
+    public int sanitizeProtocolBodies() {
+        List<ProtocolRow> rows = new ArrayList<ProtocolRow>();
+        Cursor c = getReadableDatabase().rawQuery(
+                "SELECT id,account_id,thread_key,peer_email,peer_name,subject,quote_author,"
+                        + "quote_text,has_attach,body,outgoing FROM messages"
+                        + " WHERE body LIKE '@@DEVMAIL_GROUP@@%'"
+                        + " OR body LIKE '@@DEVMAIL_GROUP_INVITE@@%'"
+                        + " OR body LIKE '@@DEVMAIL_REACTION@@%'", null);
+        try {
+            while (c.moveToNext()) {
+                ProtocolRow r = new ProtocolRow();
+                r.id = c.getLong(0);
+                r.accountId = c.getLong(1);
+                r.thread = c.getString(2);
+                r.peerEmail = c.getString(3) == null ? "" : c.getString(3);
+                r.peerName = c.getString(4) == null ? "" : c.getString(4);
+                r.subject = c.getString(5) == null ? "" : c.getString(5);
+                r.quoteAuthor = c.getString(6) == null ? "" : c.getString(6);
+                r.quoteText = c.getString(7) == null ? "" : c.getString(7);
+                r.hasAttach = c.getInt(8) == 1;
+                r.body = c.getString(9) == null ? "" : c.getString(9);
+                r.outgoing = c.getInt(10) == 1;
+                rows.add(r);
+            }
+        } catch (Exception ignored) {
+        } finally {
+            c.close();
+        }
+        int fixed = 0;
+        for (ProtocolRow r : rows) {
+            String body = r.body;
+            if (GroupChat.isGroupMessage(body)) {
+                GroupChat.GroupMessage gm = GroupChat.parseMessage(body);
+                if (gm == null) {
+                    clearProtocolRow(r);
+                    fixed++;
+                    continue;
+                }
+                if (gm.members != null && !gm.members.isEmpty()) {
+                    addGroupMembers(r.thread, gm.members);
+                }
+                if (gm.name != null && gm.name.length() > 0) {
+                    renameGroup(r.thread, gm.name);
+                }
+                String sender = gm.sender == null || gm.sender.length() == 0
+                        ? r.peerEmail : gm.sender;
+                String senderName = gm.senderName == null || gm.senderName.length() == 0
+                        ? r.peerName : gm.senderName;
+                if (gm.reactionTarget != null && gm.reactionTarget.length() > 0) {
+                    setReaction(r.accountId, r.thread, gm.reactionTarget, sender,
+                            gm.reactionEmoji);
+                    clearProtocolRow(r);
+                    fixed++;
+                    continue;
+                }
+                String text = gm.text == null ? "" : gm.text;
+                if (text.length() == 0 && !r.hasAttach) {
+                    deleteMessage(r.id);
+                    fixed++;
+                    continue;
+                }
+                String snip = text.replace('\n', ' ').replace('\r', ' ')
+                        .replaceAll("\\s+", " ").trim();
+                if (snip.length() > 120) snip = snip.substring(0, 120) + "…";
+                updateGroupDecrypted(r.id, text, snip, senderName, sender,
+                        gm.name == null || gm.name.length() == 0 ? r.subject : gm.name,
+                        gm.quoteAuthor, gm.quoteText);
+                fixed++;
+            } else if (GroupChat.isDirectReaction(body)) {
+                GroupChat.DirectReaction dr = GroupChat.parseDirectReaction(body);
+                if (dr != null) {
+                    String reactor = r.peerEmail;
+                    if (r.outgoing) {
+                        Account me = account(r.accountId);
+                        if (me != null && me.email != null) reactor = me.email;
+                    }
+                    setReaction(r.accountId, r.thread, dr.target, reactor, dr.emoji);
+                }
+                clearProtocolRow(r);
+                fixed++;
+            } else if (GroupChat.isInvite(body)) {
+                clearProtocolRow(r);
+                fixed++;
+            }
+        }
+        return fixed;
+    }
+
+    /** Убирает сырой служебный текст; сообщение с вложением остаётся. */
+    private void clearProtocolRow(ProtocolRow r) {
+        if (r == null) return;
+        clearProtocolRow(r.id, r.hasAttach);
+    }
+
+    private void clearProtocolRow(long id, boolean hasAttach) {
+        if (!hasAttach) {
+            deleteMessage(id);
+            return;
+        }
+        ContentValues v = new ContentValues();
+        v.put("body", "");
+        v.put("snippet", "");
+        v.put("html", "");
+        v.putNull("enc_raw");
+        try {
+            getWritableDatabase().update("messages", v, "id=?",
+                    new String[]{String.valueOf(id)});
+        } catch (Exception ignored) {
+        }
     }
 
     public Map<String, int[]> chatFlags() {

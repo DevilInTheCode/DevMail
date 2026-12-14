@@ -24,6 +24,9 @@ public final class GroupChat {
     public static final String INVITE_PREFIX = "@@DEVMAIL_GROUP_INVITE@@";
     public static final String MESSAGE_PREFIX = "@@DEVMAIL_GROUP@@";
     public static final String REACTION_PREFIX = "@@DEVMAIL_REACTION@@";
+    /** Умеренное сжатие фона группы: 1080 по длинной стороне и JPEG 82. */
+    public static final int BG_MAX_SIDE = 1080;
+    public static final int BG_JPEG_QUALITY = 82;
     private static final Object LOCK = new Object();
 
     private GroupChat() {
@@ -123,8 +126,8 @@ public final class GroupChat {
             int w = bm.getWidth();
             int h = bm.getHeight();
             int max = Math.max(w, h);
-            if (max > 720) {
-                float k = 720f / max;
+            if (max > BG_MAX_SIDE) {
+                float k = BG_MAX_SIDE / (float) max;
                 Bitmap scaled = Bitmap.createScaledBitmap(bm,
                         Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k)), true);
                 if (scaled != bm) bm.recycle();
@@ -132,7 +135,7 @@ public final class GroupChat {
             }
             File out = bgFile(ctx, threadKey);
             FileOutputStream fos = new FileOutputStream(out);
-            bm.compress(Bitmap.CompressFormat.JPEG, 84, fos);
+            bm.compress(Bitmap.CompressFormat.JPEG, BG_JPEG_QUALITY, fos);
             fos.flush();
             fos.close();
             db.setChatBg(threadKey, out.getAbsolutePath());
@@ -147,6 +150,48 @@ public final class GroupChat {
     /** Сохраняет выбранный пользователем фон группы в общий файл. */
     public static boolean saveBackgroundUri(Context ctx, Db db, String threadKey, Uri uri) {
         return saveBackgroundBytes(ctx, db, threadKey, readUriBytes(ctx, uri));
+    }
+
+    /**
+     * Принимает уже обрезанный и сжатый редактором файл без повторной
+     * перекодировки (иначе картинка деградировала бы дважды).
+     */
+    public static boolean saveBackgroundFile(Context ctx, Db db, String threadKey, File src) {
+        if (ctx == null || db == null || threadKey == null
+                || src == null || !src.exists() || src.length() == 0) {
+            return false;
+        }
+        InputStream in = null;
+        FileOutputStream out = null;
+        try {
+            File dst = bgFile(ctx, threadKey);
+            File parent = dst.getParentFile();
+            if (parent != null && !parent.exists()) parent.mkdirs();
+            in = new FileInputStream(src);
+            out = new FileOutputStream(dst);
+            byte[] buf = new byte[16 * 1024];
+            int n;
+            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+            out.flush();
+            in.close();
+            in = null;
+            out.close();
+            out = null;
+            if (dst.length() <= 0) return false;
+            db.setChatBg(threadKey, dst.getAbsolutePath());
+            return true;
+        } catch (Throwable e) {
+            return false;
+        } finally {
+            if (in != null) try {
+                in.close();
+            } catch (Exception ignored) {
+            }
+            if (out != null) try {
+                out.close();
+            } catch (Exception ignored) {
+            }
+        }
     }
 
     public static void clearBackground(Context ctx, Db db, String threadKey) {
@@ -371,6 +416,11 @@ public final class GroupChat {
 
     public static boolean isDirectReaction(String body) {
         return body != null && body.startsWith(REACTION_PREFIX);
+    }
+
+    /** Любой внутренний служебный префикс — такое письмо нельзя показывать текстом. */
+    public static boolean isProtocolBody(String body) {
+        return isGroupMessage(body) || isInvite(body) || isDirectReaction(body);
     }
 
     public static Invite parseInvite(String body) {

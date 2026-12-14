@@ -152,6 +152,7 @@ public final class Notifier {
         Notification.Builder b = builder(ctx);
         String text = TextUtils.isEmpty(it.inSnippet) ? it.snippet : it.inSnippet;
         if (text == null) text = "";
+        if (GroupChat.isProtocolBody(text)) text = "";
         b.setSmallIcon(android.R.drawable.ic_dialog_email)
                 .setContentTitle(it.name)
                 .setContentText(text)
@@ -227,7 +228,9 @@ public final class Notifier {
         Notification.InboxStyle st = new Notification.InboxStyle();
         for (ChatItem it : fresh) {
             String line = TextUtils.isEmpty(it.inSnippet) ? it.snippet : it.inSnippet;
-            st.addLine(it.name + ": " + (line == null ? "" : line));
+            if (line == null) line = "";
+            if (GroupChat.isProtocolBody(line)) line = "";
+            st.addLine(it.name + ": " + line);
         }
         st.setSummaryText(L.t("Новых писем: ") + total);
         b.setStyle(st);

@@ -401,7 +401,16 @@ public class ChatActivity extends Activity {
             String ck = db.chatKey(threadKey);
             if (ck != null) {
                 AttachStore.repairNames(this, db, threadKey, ck);
-                if (db.retryDecrypt(threadKey, ck) > 0) load();
+                MailGroup grp = db.group(threadKey);
+                if (grp != null) {
+                    // Групповые конверты нельзя расшифровывать «как обычный
+                    // текст»: их разбирает отдельный обработчик.
+                    MailService.retryGroupPending(this, db, db.account(grp.accountId),
+                            threadKey, ck);
+                } else {
+                    db.retryDecrypt(threadKey, ck);
+                }
+                load();
             }
             applyEncUi();
         }

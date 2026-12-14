@@ -28,6 +28,14 @@ public class App extends Application {
         appContext = this;
         L.init(this);
         installHandler();
+        // Чистим старые сырые групповые конверты, попавшие в базу до 6.8.
+        // Делаем это в фоне, чтобы не тормозить запуск.
+        new Thread(() -> {
+            try {
+                new Db(App.this).sanitizeProtocolBodies();
+            } catch (Throwable ignored) {
+            }
+        }).start();
     }
 
     private void installHandler() {
@@ -77,7 +85,7 @@ public class App extends Application {
             } catch (Throwable ignored) {
             }
         }
-        return "6.5";
+        return "6.8";
     }
 
     /** Отчёт о прошлом падении, если он ещё не показан. */

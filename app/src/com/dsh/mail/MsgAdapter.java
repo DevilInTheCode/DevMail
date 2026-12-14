@@ -741,7 +741,9 @@ public class MsgAdapter extends BaseAdapter {
         if (needle.length() > 0) highlightWord(body);
         boolean hasAtts = atts.get(m.id) != null && !atts.get(m.id).isEmpty();
         String empty = L.t("(пустое сообщение)");
-        body.setVisibility(hasAtts && (text.length() == 0 || empty.equals(text.toString()))
+        boolean protocol = GroupChat.isProtocolBody(m.body == null ? "" : m.body);
+        body.setVisibility(protocol || (hasAtts
+                && (text.length() == 0 || empty.equals(text.toString())))
                 ? View.GONE : View.VISIBLE);
         body.setBackgroundResource(needle.length() == 0 && highlightId != 0 && m.id == highlightId
                 ? R.drawable.hl_bg : 0);
@@ -819,7 +821,9 @@ public class MsgAdapter extends BaseAdapter {
                 new GestureDetector.SimpleOnGestureListener() {
                     @Override
                     public boolean onDown(MotionEvent e) {
-                        return false;
+                        // GestureDetector должен видеть весь жест, иначе
+                        // двойной тап не собирается из двух коротких касаний.
+                        return true;
                     }
 
                     @Override
@@ -828,7 +832,12 @@ public class MsgAdapter extends BaseAdapter {
                         return true;
                     }
                 });
-        View.OnTouchListener tap = (view, event) -> gd.onTouchEvent(event);
+        View.OnTouchListener tap = (view, event) -> {
+            gd.onTouchEvent(event);
+            // Возвращаем false: иначе перехватим долгое нажатие и ссылки,
+            // которые обрабатывает сам пузырь.
+            return false;
+        };
         if (bubble != null) bubble.setOnTouchListener(tap);
         if (body != null) body.setOnTouchListener(tap);
         return v;

@@ -297,7 +297,9 @@ public class ChatAdapter extends BaseAdapter {
             snippet.setTextColor(Ui.attr(ctx, R.attr.c_accent));
             snippet.setTypeface(null, Typeface.ITALIC);
         } else {
-            snippet.setText(it.outgoing ? L.t("Вы: ") + it.snippet : it.snippet);
+            String shortText = it.snippet == null ? "" : it.snippet;
+            if (GroupChat.isProtocolBody(shortText)) shortText = "";
+            snippet.setText(it.outgoing ? L.t("Вы: ") + shortText : shortText);
             snippet.setTextColor(it.unread > 0 ? Ui.attr(ctx, R.attr.c_text)
                     : Ui.attr(ctx, R.attr.c_text2));
             snippet.setTypeface(null, it.unread > 0 ? Typeface.BOLD : Typeface.NORMAL);

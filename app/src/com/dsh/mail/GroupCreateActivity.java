@@ -2,7 +2,6 @@ package com.dsh.mail;
 
 import android.app.Activity;
 import android.content.Intent;
-import android.graphics.Bitmap;
 import android.os.Bundle;
 import android.view.LayoutInflater;
 import android.view.View;
@@ -11,13 +10,11 @@ import android.widget.ArrayAdapter;
 import android.widget.BaseAdapter;
 import android.widget.CheckBox;
 import android.widget.EditText;
-import android.widget.ImageView;
 import android.widget.ListView;
 import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.Toast;
 
-import java.io.File;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -25,9 +22,6 @@ import java.util.Set;
 
 /** Создание группового чата и добавление в него контактов. */
 public class GroupCreateActivity extends Activity {
-
-    private static final int REQ_GROUP_AVATAR = 36;
-    private static final int REQ_GROUP_BG = 37;
 
     private Db db;
     private boolean addMode;
@@ -41,13 +35,6 @@ public class GroupCreateActivity extends Activity {
     private ListView list;
     private TextView count;
     private int selectedAccount;
-    private View appearanceBox;
-    private ImageView groupAvatarPreview;
-    private TextView groupAvatarLetter;
-    private TextView btnGroupBgClear;
-    private boolean avatarChanged;
-    private boolean bgChanged;
-    private boolean bgCleared;
 
     @Override
     protected void onCreate(Bundle b) {
@@ -85,20 +72,6 @@ public class GroupCreateActivity extends Activity {
             accountBox.setVisibility(View.GONE);
             name.setText(group.name == null ? "" : group.name);
             hint.setText(L.t("Выберите диалоги с настроенным шифрованием. В группу попадут только они."));
-            appearanceBox = findViewById(R.id.appearanceBox);
-            appearanceBox.setVisibility(View.VISIBLE);
-            groupAvatarPreview = (ImageView) findViewById(R.id.groupAvatarPreview);
-            groupAvatarLetter = (TextView) findViewById(R.id.groupAvatarLetter);
-            btnGroupBgClear = (TextView) findViewById(R.id.btnGroupBgClear);
-            findViewById(R.id.btnGroupAvatar).setOnClickListener(v -> pickGroupAvatar());
-            findViewById(R.id.btnGroupBg).setOnClickListener(v -> pickGroupBg());
-            btnGroupBgClear.setOnClickListener(v -> {
-                GroupChat.clearBackground(this, db, group.threadKey);
-                bgChanged = false;
-                bgCleared = true;
-                refreshAppearance();
-            });
-            refreshAppearance();
         } else {
             title.setText(L.t("Новый чат"));
             hint.setText(L.t("Выберите участников из диалогов. В группу попадут только контакты с шифрованием."));
@@ -152,73 +125,6 @@ public class GroupCreateActivity extends Activity {
 
         findViewById(R.id.btnCreate).setOnClickListener(v -> commit());
         reload();
-    }
-
-    private void pickGroupAvatar() {
-        Intent i = new Intent(Intent.ACTION_GET_CONTENT);
-        i.addCategory(Intent.CATEGORY_OPENABLE);
-        i.setType("image/*");
-        try {
-            startActivityForResult(Intent.createChooser(i, L.t("Аватарка группы")),
-                    REQ_GROUP_AVATAR);
-        } catch (Exception e) {
-            Toast.makeText(this, L.t("Нет приложения галереи"), Toast.LENGTH_SHORT).show();
-        }
-    }
-
-    private void pickGroupBg() {
-        Intent i = new Intent(Intent.ACTION_GET_CONTENT);
-        i.addCategory(Intent.CATEGORY_OPENABLE);
-        i.setType("image/*");
-        try {
-            startActivityForResult(Intent.createChooser(i, L.t("Фон чата")), REQ_GROUP_BG);
-        } catch (Exception e) {
-            Toast.makeText(this, L.t("Нет приложения галереи"), Toast.LENGTH_SHORT).show();
-        }
-    }
-
-    @Override
-    protected void onActivityResult(int req, int res, Intent data) {
-        super.onActivityResult(req, res, data);
-        if (res != RESULT_OK || data == null || data.getData() == null || group == null) return;
-        if (req == REQ_GROUP_AVATAR) {
-            boolean ok = Avatars.saveSquare(this, GroupChat.avatarKey(group.groupId),
-                    data.getData(), 192);
-            if (ok) {
-                avatarChanged = true;
-                refreshAppearance();
-                Toast.makeText(this, L.t("Аватарка обновлена"), Toast.LENGTH_SHORT).show();
-            } else {
-                Toast.makeText(this, L.t("Не удалось сохранить фото"), Toast.LENGTH_SHORT).show();
-            }
-        } else if (req == REQ_GROUP_BG) {
-            boolean ok = GroupChat.saveBackgroundUri(this, db, group.threadKey, data.getData());
-            if (ok) {
-                bgChanged = true;
-                bgCleared = false;
-                refreshAppearance();
-                Toast.makeText(this, L.t("Фон чата установлен"), Toast.LENGTH_SHORT).show();
-            } else {
-                Toast.makeText(this, L.t("Не удалось сохранить фон"), Toast.LENGTH_SHORT).show();
-            }
-        }
-    }
-
-    private void refreshAppearance() {
-        if (group == null || groupAvatarPreview == null) return;
-        Bitmap bm = Avatars.load(this, GroupChat.avatarKey(group.groupId), Ui.dp(this, 64));
-        if (bm != null) {
-            groupAvatarPreview.setImageBitmap(bm);
-            groupAvatarPreview.setVisibility(View.VISIBLE);
-            groupAvatarLetter.setVisibility(View.GONE);
-        } else {
-            groupAvatarPreview.setImageDrawable(null);
-            groupAvatarPreview.setVisibility(View.GONE);
-            groupAvatarLetter.setVisibility(View.VISIBLE);
-        }
-        String bg = db.chatBg(group.threadKey);
-        boolean hasBg = bg != null && new File(bg).exists();
-        btnGroupBgClear.setVisibility(hasBg ? View.VISIBLE : View.GONE);
     }
 
     private void reload() {
@@ -306,7 +212,7 @@ public class GroupCreateActivity extends Activity {
                 Toast.makeText(this, L.t("Введите название чата"), Toast.LENGTH_SHORT).show();
                 return;
             }
-            boolean hasChanges = !sel.isEmpty() || nameChanged || avatarChanged || bgChanged || bgCleared;
+            boolean hasChanges = !sel.isEmpty() || nameChanged;
             if (!hasChanges) {
                 Toast.makeText(this, L.t("Выберите хотя бы один диалог"), Toast.LENGTH_SHORT).show();
                 return;
@@ -321,11 +227,7 @@ public class GroupCreateActivity extends Activity {
             if (nameChanged) db.renameGroup(group.threadKey, newName);
             final Account a = db.account(group.accountId);
             final MailGroup g = db.group(group.threadKey);
-            final boolean fa = avatarChanged;
-            final boolean fb = bgChanged;
-            final boolean fbc = bgCleared;
-            new Thread(() -> GroupChat.sendMembership(GroupCreateActivity.this, db, a, g,
-                    fa, fb, false, fbc)).start();
+            new Thread(() -> GroupChat.sendMembership(GroupCreateActivity.this, db, a, g)).start();
             Toast.makeText(this, L.t("Изменения сохранены"), Toast.LENGTH_SHORT).show();
             finish();
             return;

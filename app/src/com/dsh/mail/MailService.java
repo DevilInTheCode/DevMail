@@ -872,6 +872,15 @@ public final class MailService {
             return true;
         }
 
+        // Последний барьер: служебный конверт не должен стать текстом пузыря.
+        // Если он всё же не разобран выше, вложения сохраняем, а JSON прячем.
+        if (GroupChat.isProtocolBody(body)) {
+            log(db, quiet, L.t("Группа"), L.t("Нераспознанное групповое письмо") + " "
+                    + a.email + " #" + uid);
+            body = "";
+            if (atts.isEmpty()) return true;
+        }
+
         String snippet = body.replace('\n', ' ').replace('\r', ' ').replaceAll("\\s+", " ");
         if (snippet.length() > 120) snippet = snippet.substring(0, 120) + "…";
 
@@ -1298,7 +1307,7 @@ public final class MailService {
      * После получения приглашения расшифровываем групповые письма, которые
      * успели прийти раньше ключа. Служебные (без текста) и реакции убираем.
      */
-    private static void retryGroupPending(Context ctx, Db db, Account a, String thread, String key) {
+    public static void retryGroupPending(Context ctx, Db db, Account a, String thread, String key) {
         if (ctx == null || db == null || a == null || thread == null || key == null) return;
         String[] mk = db.chatMarkers(thread);
         String seed = db.maskSeed(thread);
