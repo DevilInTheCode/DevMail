@@ -657,6 +657,23 @@ public class MsgAdapter extends BaseAdapter {
         return r.type == (out ? T_OUT : T_IN);
     }
 
+    /**
+     * Аватарка автора в группе. Сначала личная аватарка участника именно
+     * этого группового чата, затем обычная аватарка контакта.
+     */
+    private Bitmap groupAvatarFor(MailMessage m, String email, int size) {
+        String key = email == null ? "" : email.trim().toLowerCase(java.util.Locale.ROOT);
+        if (key.length() == 0) return null;
+        if (m != null && m.isGroup()) {
+            String gid = GroupChat.groupIdFromThread(m.threadKey);
+            if (gid.length() > 0) {
+                Bitmap b = Avatars.load(ctx, GroupChat.memberAvatarKey(gid, key), size);
+                if (b != null) return b;
+            }
+        }
+        return Avatars.load(ctx, key, size);
+    }
+
     private String senderKey(MailMessage m) {
         if (m == null) return "";
         String s = m.peerEmail == null ? "" : m.peerEmail.trim().toLowerCase(java.util.Locale.ROOT);
@@ -731,7 +748,7 @@ public class MsgAdapter extends BaseAdapter {
             // Аватарка собеседника нужна только в группе, где по ней видно
             // автора. В личном диалоге это лишний шум: там всего два человека.
             if (!out && m.isGroup() && authorKey.length() > 0) {
-                Bitmap photo = Avatars.load(ctx, authorKey, dp(30));
+                Bitmap photo = groupAvatarFor(m, authorKey, dp(30));
                 if (photo == null) {
                     photo = Ui.letterBitmap(Ui.initials(who, authorKey), authorColor, dp(30));
                 }
@@ -891,7 +908,7 @@ public class MsgAdapter extends BaseAdapter {
         for (Map.Entry<String, List<Reaction>> en : groups.entrySet()) {
             final List<Reaction> reactors = en.getValue();
             View pill = total <= 3
-                    ? avatarPill(en.getKey(), reactors)
+                    ? avatarPill(en.getKey(), reactors, m)
                     : countPill(en.getKey(), reactors.size());
             pill.setOnClickListener(x -> {
                 if (onReaction != null) onReaction.onReaction(m);
@@ -941,7 +958,7 @@ public class MsgAdapter extends BaseAdapter {
         return pill;
     }
 
-    private View avatarPill(final String emoji, List<Reaction> reactors) {
+    private View avatarPill(final String emoji, List<Reaction> reactors, MailMessage m) {
         final LinearLayout pill = (LinearLayout) basePill();
         TextView e = new TextView(ctx);
         e.setText(emoji);
@@ -958,7 +975,7 @@ public class MsgAdapter extends BaseAdapter {
             pill.addView(stack, slp);
             for (int i = 0; i < n; i++) {
                 Reaction rr = reactors.get(i);
-                View av = reactionAvatar(rr == null ? "" : rr.reactor);
+                View av = reactionAvatar(rr == null ? "" : rr.reactor, m);
                 FrameLayout.LayoutParams alp = new FrameLayout.LayoutParams(dp(20), dp(20));
                 alp.leftMargin = i * step;
                 stack.addView(av, alp);
@@ -967,11 +984,11 @@ public class MsgAdapter extends BaseAdapter {
         return pill;
     }
 
-    private View reactionAvatar(String email) {
+    private View reactionAvatar(String email, MailMessage m) {
         String key = email == null ? "" : email.trim().toLowerCase(java.util.Locale.ROOT);
         String name = reactionNames.get(key);
         String label = name != null && name.trim().length() > 0 ? name : email;
-        Bitmap bm = key.length() == 0 ? null : Avatars.load(ctx, key, dp(20));
+        Bitmap bm = groupAvatarFor(m, key, dp(20));
         if (bm != null) {
             ImageView iv = new ImageView(ctx);
             iv.setImageBitmap(bm);

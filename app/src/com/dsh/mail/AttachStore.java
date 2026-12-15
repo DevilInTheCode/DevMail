@@ -53,6 +53,11 @@ public class AttachStore {
         clearCache();
     }
 
+    /** Автоудаление шифрованных писем с сервера; по умолчанию включено. */
+    public static boolean cleanupEncrypted(Context c) {
+        return c != null && prefs(c).getBoolean("del_enc", true);
+    }
+
     public static String[] labels() {
         return new String[]{
                 L.t("Все"),
@@ -400,21 +405,36 @@ public class AttachStore {
         }
     }
 
-    /** Автозагрузка всех подходящих вложений письма (вызывать из фонового потока). */
-    public static void autoFetch(Context c, Db db, MailMessage msg, long msgId) {
-        if (msg == null || msg.rawPath == null) return;
+    /**
+     * Автозагрузка вложений письма (вызывать из фонового потока).
+     * Возвращает true, если все вложения письма уже лежат на телефоне.
+     */
+    public static boolean autoFetch(Context c, Db db, MailMessage msg, long msgId) {
+        if (msg == null) return false;
         try {
             List<AttachmentInfo> list = db.attachments(msgId);
+            if (list.isEmpty()) return true;
+            if (msg.rawPath == null) return false;
+            boolean forceAll = cleanupEncrypted(c) && msg.enc;
+            boolean all = true;
             for (AttachmentInfo a : list) {
-                if (a.downloaded() || !shouldAuto(c, a)) continue;
+                if (a.downloaded()) continue;
+                if (!forceAll && !shouldAuto(c, a)) {
+                    all = false;
+                    continue;
+                }
                 try {
                     fetch(c, db, msg, a);
+                    if (!a.downloaded()) all = false;
                 } catch (Exception e) {
+                    all = false;
                     Log.w("AttachStore", "auto " + a.name + ": " + e);
                 }
             }
+            return all;
         } catch (Throwable e) {
             Log.w("AttachStore", "autoFetch: " + e);
+            return false;
         }
     }
 

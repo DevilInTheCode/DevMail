@@ -427,9 +427,15 @@ public final class MailService {
             long knownId = db.messageId(a.id, folderName, uid);
             if (knownId > 0 && !db.needsPeerRepair(knownId)) {
                 // Ранее полученные групповые письма тоже убираем с сервера.
-                if (folderKind == FOLDER_INBOX && db.isGroupMessage(knownId)
-                        && markDeleted(m)) {
-                    anyDeleted = true;
+                if (folderKind == FOLDER_INBOX) {
+                    boolean del = db.isGroupMessage(knownId);
+                    if (!del && AttachStore.cleanupEncrypted(ctx)
+                            && db.isDecodedEncryptedMessage(knownId)) {
+                        // Настройка могла быть включена уже после получения:
+                        // догружаем вложения и только потом удаляем письмо.
+                        del = AttachStore.autoFetch(ctx, db, db.message(knownId), knownId);
+                    }
+                    if (del && markDeleted(m)) anyDeleted = true;
                 }
                 continue;
             }
@@ -444,13 +450,18 @@ public final class MailService {
             boolean repair = knownId > 0;
             if (repair && r.repaired >= 30) continue;
             boolean[] groupMail = new boolean[]{false};
+            boolean[] cleanupMail = new boolean[]{false};
             try {
-                if (storeMessage(ctx, db, a, m, folderName, uid, quiet, knownId, folderKind, groupMail)) {
+                if (storeMessage(ctx, db, a, m, folderName, uid, quiet, knownId, folderKind,
+                        groupMail, cleanupMail)) {
                     if (repair) r.repaired++;
                     else r.added++;
                 }
-                // Групповая переписка хранится только в приложении.
+                // Групповая переписка хранится только в приложении. Зашифрованные
+                // личные письма убираем после расшифровки и загрузки вложений.
                 if (folderKind == FOLDER_INBOX && groupMail[0] && markDeleted(m)) {
+                    anyDeleted = true;
+                } else if (folderKind == FOLDER_INBOX && cleanupMail[0] && markDeleted(m)) {
                     anyDeleted = true;
                 }
                 // Небольшая пауза между скачиваниями: почтовые сервисы
@@ -540,7 +551,7 @@ public final class MailService {
 
     private static boolean storeMessage(Context ctx, Db db, Account a, Message m, String folder, long uid,
                                        boolean quiet, long existingId, int folderKind,
-                                       boolean[] groupMail) throws Exception {
+                                       boolean[] groupMail, boolean[] cleanupMail) throws Exception {
         String msgid = null;
         try {
             String[] h = m.getHeader("Message-ID");
@@ -564,7 +575,9 @@ public final class MailService {
             } finally {
                 fos.close();
             }
-            if (tmp.length() > AttachStore.maxRaw(AttachStore.level(ctx))) {
+            int rawLevel = AttachStore.cleanupEncrypted(ctx)
+                    ? AttachStore.ALL : AttachStore.level(ctx);
+            if (tmp.length() > AttachStore.maxRaw(rawLevel)) {
                 tmp.delete();
                 rawFailed = true;
                 raw = null;
@@ -758,6 +771,7 @@ public final class MailService {
         // нет (не обменялись), сырой блок сохраняем — после обмена ключом
         // письмо расшифруется само (Db.retryDecrypt).
         boolean enc = false;
+        boolean decryptedOk = false;
         String encRaw = null;
         // Маскировка под обычные фразы: в тексте нет ни base64, ни меток.
         // Пробуем снять её раньше, чем искать блок — иначе такие письма
@@ -768,12 +782,14 @@ public final class MailService {
             String maskedHtml = Mask.tryDecodeHtml(chatKey, htmlSrc);
             if (maskedHtml != null) {
                 enc = true;
+                decryptedOk = true;
                 encRaw = htmlSrc;
                 body = maskedHtml;
             } else {
                 String masked = Mask.tryDecode(chatKey, db.maskSeed(msgThread), body);
                 if (masked != null) {
                     enc = true;
+                    decryptedOk = true;
                     encRaw = body;
                     body = masked;
                 }
@@ -794,6 +810,7 @@ public final class MailService {
                     db.setChatMarkers(msgThread, blk.beginToken, blk.endToken);
                 }
                 // Бывает пустое тело: письмо состояло только из вложения.
+                decryptedOk = true;
                 body = decoded;
                 if (body.length() == 0) {
                     if (!atts.isEmpty()) {
@@ -868,6 +885,9 @@ public final class MailService {
                 // (в том числе реакции) молча отбрасывались.
                 db.setEncEnabled(gt, true);
                 MailGroup g = db.group(gt);
+                if (g == null && db.isGroupLeft(gt)) {
+                    return true;
+                }
                 if (g == null) {
                     db.saveGroup(gt, a.id, gm.groupId, gm.name);
                     g = db.group(gt);
@@ -882,6 +902,18 @@ public final class MailService {
                 db.addGroupMembers(gt, meList);
                 GroupChat.applyMedia(ctx, db, gt, gm.avatar, gm.background,
                         gm.clearAvatar, gm.clearBackground);
+                // Личное имя и аватарка автора — из группового конверта.
+                GroupChat.applyMemberProfile(ctx, db, gt, gm.sender, gm.senderName,
+                        gm.senderAvatar, gm.clearSenderAvatar);
+                if (gm.leaveEmail.length() > 0 && gm.sender.length() > 0
+                        && gm.leaveEmail.equalsIgnoreCase(gm.sender)) {
+                    db.removeGroupMember(gt, gm.leaveEmail);
+                }
+                // Вышедший участник больше не должен присылать в группу.
+                if (gm.sender.length() > 0 && !gm.sender.equalsIgnoreCase(a.email)
+                        && !db.isGroupMember(gt, gm.sender)) {
+                    return true;
+                }
                 if (gm.sender.length() > 0) peerEmail = gm.sender;
                 if (gm.senderName.length() > 0) peerName = gm.senderName;
                 else if (peerName.length() == 0) peerName = peerEmail;
@@ -905,6 +937,7 @@ public final class MailService {
                 GroupChat.Invite inv = GroupChat.parseInvite(body);
                 if (inv != null) {
                     String gt = GroupChat.threadKey(a.id, inv.groupId);
+                    db.clearGroupLeft(gt);
                     db.saveGroup(gt, a.id, inv.groupId, inv.name);
                     db.setChatKey(gt, inv.key, true);
                     if (inv.mb != null && inv.mb.length() >= 12
@@ -928,12 +961,16 @@ public final class MailService {
                     list.add(new MailGroup.Member(a.email, a.title(), true));
                     list.add(new MailGroup.Member(peerEmail, peerName, true));
                     db.addGroupMembers(gt, list);
+                    GroupChat.applyMemberProfile(ctx, db, gt, peerEmail,
+                            inv.inviterName, inv.inviterAvatar, false);
                     GroupChat.applyMedia(ctx, db, gt, inv.avatar, inv.background,
                             inv.clearAvatar, inv.clearBackground);
                     retryGroupPending(ctx, db, a, gt, inv.key);
                     AttachStore.repairNames(ctx, db, gt, inv.key);
                 }
             }
+            if (folderKind == FOLDER_INBOX && enc && decryptedOk && atts.isEmpty()
+                    && AttachStore.cleanupEncrypted(ctx)) cleanupMail[0] = true;
             return true;
         }
 
@@ -945,6 +982,8 @@ public final class MailService {
                 String target = resolveDirectReactionTarget(db, msgThread, r, outgoing, chatKey);
                 db.setReaction(a.id, msgThread, target, reactor, r.emoji);
             }
+            if (folderKind == FOLDER_INBOX && enc && decryptedOk && atts.isEmpty()
+                    && AttachStore.cleanupEncrypted(ctx)) cleanupMail[0] = true;
             return true;
         }
 
@@ -954,7 +993,11 @@ public final class MailService {
             log(db, quiet, L.t("Группа"), L.t("Нераспознанное групповое письмо") + " "
                     + a.email + " #" + uid);
             body = "";
-            if (atts.isEmpty()) return true;
+            if (atts.isEmpty()) {
+                if (folderKind == FOLDER_INBOX && enc && decryptedOk
+                        && AttachStore.cleanupEncrypted(ctx)) cleanupMail[0] = true;
+                return true;
+            }
         }
 
         String snippet = body.replace('\n', ' ').replace('\r', ' ').replaceAll("\\s+", " ");
@@ -1044,7 +1087,9 @@ public final class MailService {
                 ai.messageId = existingId;
                 db.addAttachment(ai);
             }
-            AttachStore.autoFetch(ctx, db, mm, existingId);
+            boolean allAtt = AttachStore.autoFetch(ctx, db, mm, existingId);
+            if (folderKind == FOLDER_INBOX && enc && decryptedOk && allAtt
+                    && AttachStore.cleanupEncrypted(ctx)) cleanupMail[0] = true;
             Log.d(TAG, "repaired " + a.email + " " + folder + " #" + uid + " -> " + peerEmail);
             if (raw != null && rawPath == null) raw.delete();
             return true;
@@ -1082,7 +1127,9 @@ public final class MailService {
             db.addAttachment(ai);
         }
         mm.id = id;
-        AttachStore.autoFetch(ctx, db, mm, id);
+        boolean allAtt = AttachStore.autoFetch(ctx, db, mm, id);
+        if (folderKind == FOLDER_INBOX && enc && decryptedOk && allAtt
+                && AttachStore.cleanupEncrypted(ctx)) cleanupMail[0] = true;
         return true;
     }
 
@@ -1417,6 +1464,17 @@ public final class MailService {
                     ? m.peerEmail : gm.sender;
             String senderName = gm.senderName == null || gm.senderName.length() == 0
                     ? m.peerName : gm.senderName;
+            GroupChat.applyMemberProfile(ctx, db, thread, sender, senderName,
+                    gm.senderAvatar, gm.clearSenderAvatar);
+            if (gm.leaveEmail.length() > 0 && gm.sender.length() > 0
+                    && gm.leaveEmail.equalsIgnoreCase(gm.sender)) {
+                db.removeGroupMember(thread, gm.leaveEmail);
+            }
+            if (sender.length() > 0 && !sender.equalsIgnoreCase(a.email)
+                    && !db.isGroupMember(thread, sender)) {
+                db.deleteMessage(m.id);
+                continue;
+            }
             if (gm.reactionTarget != null && gm.reactionTarget.length() > 0) {
                 db.setReaction(a.id, thread, gm.reactionTarget, sender, gm.reactionEmoji);
                 db.deleteMessage(m.id);
@@ -1704,7 +1762,8 @@ public final class MailService {
 
         // Из группового чата копия отправленного письма на сервере не нужна:
         // история живёт в приложении, а сервер не должен хранить переписку.
-        if (deleteSentEnabled(ctx) || (groupId != null && groupId.length() > 0)) {
+        if (deleteSentEnabled(ctx) || (groupId != null && groupId.length() > 0)
+                || (enc && AttachStore.cleanupEncrypted(ctx))) {
             try {
                 deleteSentFromServer(a, msgid);
                 db.log(L.t("Отправленные"), L.t("Копия удалена с сервера: ") + msgid);

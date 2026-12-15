@@ -137,6 +137,25 @@ public final class L {
         DICT.put("Загрузить", "Download");
         DICT.put("Автозагрузка сообщений", "Auto-download messages");
         DICT.put("Удалять из «Отправленных» на сервере", "Delete from Sent on server");
+        DICT.put("Удалять с сервера все зашифрованные письма", "Delete all encrypted messages from the server");
+        DICT.put("После получения или отправки в зашифрованных диалогах письма с сервера автоматически удаляются, все вложения любого размера автоматически загружаются в диалог.",
+                "After receiving or sending in encrypted chats, messages are deleted from the server automatically; all attachments of any size are downloaded to the chat automatically.");
+        DICT.put("Мои настройки", "My settings");
+        DICT.put("Моя аватарка", "My avatar");
+        DICT.put("Сменить мою аватарку", "Change my avatar");
+        DICT.put("Убрать мою аватарку", "Remove my avatar");
+        DICT.put("Моё имя в чате", "My name in chat");
+        DICT.put("Введите имя", "Enter a name");
+        DICT.put("Имя обновлено", "Name updated");
+        DICT.put("Аватарка убрана", "Avatar removed");
+        DICT.put("Выйти из группы", "Leave group");
+        DICT.put("Выйти из группы?", "Leave group?");
+        DICT.put("Выйти", "Leave");
+        DICT.put("Вы будете удалены из группы у всех участников. Переписка на этом телефоне будет удалена.",
+                "You will be removed from the group for all participants. The conversation on this phone will be deleted.");
+        DICT.put("Вы вышли из группы", "You left the group");
+        DICT.put("Не удалось выйти из группы. Проверьте соединение.",
+                "Could not leave the group. Check your connection.");
         DICT.put("вкл", "on");
         DICT.put("выкл", "off");
         DICT.put("Камера", "Camera");

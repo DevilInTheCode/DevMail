@@ -222,7 +222,7 @@ public class GroupCreateActivity extends Activity {
                 for (ChatItem it : sel) {
                     add.add(new MailGroup.Member(it.email, it.name, false));
                 }
-                db.addGroupMembers(group.threadKey, add);
+                db.addGroupMembersExplicit(group.threadKey, add);
             }
             if (nameChanged) db.renameGroup(group.threadKey, newName);
             final Account a = db.account(group.accountId);

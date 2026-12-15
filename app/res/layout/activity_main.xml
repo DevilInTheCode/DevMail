@@ -209,6 +209,23 @@
                     android:textColor="?attr/c_text" />
 
                 <TextView
+                    android:id="@+id/btnDeleteEncrypted"
+                    style="@style/Card"
+                    android:textSize="14sp"
+                    android:textColor="?attr/c_text" />
+
+                <TextView
+                    android:id="@+id/deleteEncryptedHint"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginLeft="18dp"
+                    android:layout_marginRight="18dp"
+                    android:layout_marginBottom="8dp"
+                    android:text="После получения или отправки в зашифрованных диалогах письма с сервера автоматически удаляются, все вложения любого размера автоматически загружаются в диалог."
+                    android:textColor="?attr/c_text2"
+                    android:textSize="12sp" />
+
+                <TextView
                     android:id="@+id/btnAddAccount"
                     style="@style/Card"
                     android:gravity="center"

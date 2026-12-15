@@ -59,6 +59,29 @@ public final class GroupChat {
         return "group:" + (groupId == null ? "" : groupId);
     }
 
+    /** Личная аватарка участника именно в этом групповом чате. */
+    public static String memberAvatarKey(String groupId, String email) {
+        return "member:" + (groupId == null ? "" : groupId) + ":"
+                + (email == null ? "" : email.trim().toLowerCase(Locale.ROOT));
+    }
+
+    /** Собственное отображаемое имя в группе (может отличаться от имени аккаунта). */
+    public static String selfName(Db db, MailGroup g, Account self) {
+        String me = self == null || self.email == null ? "" : self.email.trim();
+        if (db != null && g != null && me.length() > 0) {
+            for (MailGroup.Member m : db.groupMembers(g.threadKey)) {
+                if (m != null && m.email != null && m.email.equalsIgnoreCase(me)
+                        && m.name != null && m.name.trim().length() > 0) {
+                    return m.name.trim();
+                }
+            }
+        }
+        if (self != null && self.title() != null && self.title().trim().length() > 0) {
+            return self.title().trim();
+        }
+        return me;
+    }
+
     /**
      * Файл фона группы. Путь должен совпадать с тем, что использует
      * ChatActivity, иначе локальный фон и фон, пришедший с сервера, разъедутся.
@@ -234,6 +257,29 @@ public final class GroupChat {
         }
     }
 
+    /** Применяет имя/аватар участника, пришедшие в групповом конверте. */
+    public static void applyMemberProfile(Context ctx, Db db, String threadKey,
+                                          String email, String name, String avatarB64,
+                                          boolean clearAvatar) {
+        if (ctx == null || db == null || threadKey == null || email == null
+                || email.trim().length() == 0) return;
+        String e = email.trim();
+        if (name != null && name.trim().length() > 0) {
+            db.setGroupMemberName(threadKey, e, name.trim());
+            db.updateGroupSenderName(threadKey, e, name.trim());
+        }
+        String key = memberAvatarKey(groupIdFromThread(threadKey), e);
+        if (clearAvatar) {
+            Avatars.remove(ctx, key);
+        } else if (avatarB64 != null && avatarB64.length() > 0) {
+            try {
+                Avatars.saveSquareBytes(ctx, key,
+                        Base64.decode(avatarB64, Base64.DEFAULT), 128);
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
     public static List<String> recipients(Db db, Account self, MailGroup g) {
         List<String> out = new ArrayList<String>();
         if (g == null) return out;
@@ -285,7 +331,7 @@ public final class GroupChat {
         return out;
     }
 
-    public static String inviteBody(Context ctx, Db db, MailGroup g) {
+    public static String inviteBody(Context ctx, Db db, MailGroup g, Account self) {
         if (g == null) return "";
         String key = db.chatKey(g.threadKey);
         if (key == null || key.length() == 0) return "";
@@ -303,6 +349,16 @@ public final class GroupChat {
             String seed = db.maskSeed(g.threadKey);
             o.put("ms", seed == null ? "" : seed);
             o.put("m", memberJson(db.groupMembers(g.threadKey)));
+            String me = self == null || self.email == null ? "" : self.email.trim();
+            o.put("sn", selfName(db, g, self));
+            // Своя аватарка приглашающего: по ней новый участник поймёт, кто его позвал.
+            if (ctx != null && me.length() > 0) {
+                File pa = Avatars.file(ctx, memberAvatarKey(g.groupId, me));
+                if (pa.exists() && pa.length() > 0) {
+                    String pav = imageBase64(pa, 512 * 1024);
+                    if (pav.length() > 0) o.put("pa", pav);
+                }
+            }
             // Оформление группы: фото и фон едут вместе с приглашением, чтобы
             // новый участник сразу увидел тот же вид, что и остальные.
             if (ctx != null) {
@@ -332,30 +388,54 @@ public final class GroupChat {
     /** Тело группового письма (текст, либо служебная реакция). */
     public static String messageBody(Db db, MailGroup g, Account self, String text,
                                      String reactionTarget, String emoji) {
-        return messageBody(db, g, self, text, reactionTarget, emoji, "", "");
+        return messageBody(null, db, g, self, text, reactionTarget, emoji, "", "");
+    }
+
+    /** То же, но с контекстом: тогда к письму прикладывается аватарка автора. */
+    public static String messageBody(Context ctx, Db db, MailGroup g, Account self,
+                                     String text, String reactionTarget, String emoji) {
+        return messageBody(ctx, db, g, self, text, reactionTarget, emoji, "", "");
     }
 
     /** Тело группового письма с цитатой (ответ на конкретное сообщение). */
     public static String messageBody(Db db, MailGroup g, Account self, String text,
                                      String reactionTarget, String emoji,
                                      String quoteAuthor, String quoteText) {
-        return envelopeBody(null, db, g, self, text, reactionTarget, emoji,
-                quoteAuthor, quoteText, false, false, false, false);
+        return messageBody(null, db, g, self, text, reactionTarget, emoji,
+                quoteAuthor, quoteText);
+    }
+
+    /** То же, но с контекстом: аватарка автора едет вместе с репликой. */
+    public static String messageBody(Context ctx, Db db, MailGroup g, Account self,
+                                     String text, String reactionTarget, String emoji,
+                                     String quoteAuthor, String quoteText) {
+        return envelopeBody(ctx, db, g, self, text, reactionTarget, emoji,
+                quoteAuthor, quoteText, false, false, false, false, false, null);
     }
 
     /** Служебное письмо с текущим оформлением (аватарка и/или фон). */
     public static String stateBody(Context ctx, Db db, MailGroup g, Account self,
                                    boolean withAvatar, boolean withBackground,
                                    boolean clearAvatar, boolean clearBackground) {
+        return stateBody(ctx, db, g, self, withAvatar, withBackground, clearAvatar,
+                clearBackground, false);
+    }
+
+    public static String stateBody(Context ctx, Db db, MailGroup g, Account self,
+                                   boolean withAvatar, boolean withBackground,
+                                   boolean clearAvatar, boolean clearBackground,
+                                   boolean clearSenderAvatar) {
         return envelopeBody(ctx, db, g, self, "", null, null, "", "",
-                withAvatar, withBackground, clearAvatar, clearBackground);
+                withAvatar, withBackground, clearAvatar, clearBackground,
+                clearSenderAvatar, null);
     }
 
     private static String envelopeBody(Context ctx, Db db, MailGroup g, Account self,
                                        String text, String reactionTarget, String emoji,
                                        String quoteAuthor, String quoteText,
                                        boolean withAvatar, boolean withBackground,
-                                       boolean clearAvatar, boolean clearBackground) {
+                                       boolean clearAvatar, boolean clearBackground,
+                                       boolean clearSenderAvatar, String leaveEmail) {
         if (g == null) return "";
         try {
             JSONObject o = new JSONObject();
@@ -365,7 +445,7 @@ public final class GroupChat {
             o.put("m", memberJson(db.groupMembers(g.threadKey)));
             String me = self == null || self.email == null ? "" : self.email.trim();
             o.put("s", me);
-            o.put("sn", self == null || self.title() == null ? me : self.title());
+            o.put("sn", selfName(db, g, self));
             o.put("b", text == null ? "" : text);
             if (reactionTarget != null && reactionTarget.length() > 0) {
                 o.put("r", reactionTarget);
@@ -377,6 +457,17 @@ public final class GroupChat {
             }
             if (clearAvatar) o.put("ac", true);
             if (clearBackground) o.put("bc", true);
+            if (clearSenderAvatar) o.put("sac", true);
+            if (leaveEmail != null && leaveEmail.trim().length() > 0) {
+                // Выход из группы: получатели должны убрать этот адрес из состава
+                // и больше не отправлять ему групповые письма.
+                o.put("lv", leaveEmail.trim());
+            }
+            if (ctx != null && !clearSenderAvatar && me.length() > 0) {
+                File sa = Avatars.file(ctx, memberAvatarKey(g.groupId, me));
+                String sav = imageBase64(sa, 512 * 1024);
+                if (sav.length() > 0) o.put("sa", sav);
+            }
             if (ctx != null && !clearAvatar && withAvatar) {
                 File af = Avatars.file(ctx, avatarKey(g.groupId));
                 String av = imageBase64(af, 512 * 1024);
@@ -468,6 +559,8 @@ public final class GroupChat {
             v.background = o.optString("bg", "");
             v.clearAvatar = o.optBoolean("ac", false);
             v.clearBackground = o.optBoolean("bc", false);
+            v.inviterName = o.optString("sn", "");
+            v.inviterAvatar = o.optString("pa", "");
             if (v.groupId.length() == 0 || v.key.length() == 0) return null;
             return v;
         } catch (Exception e) {
@@ -494,6 +587,9 @@ public final class GroupChat {
             m.background = o.optString("bg", "");
             m.clearAvatar = o.optBoolean("ac", false);
             m.clearBackground = o.optBoolean("bc", false);
+            m.senderAvatar = o.optString("sa", "");
+            m.clearSenderAvatar = o.optBoolean("sac", false);
+            m.leaveEmail = o.optString("lv", "");
             if (m.groupId.length() == 0) return null;
             return m;
         } catch (Exception e) {
@@ -538,7 +634,7 @@ public final class GroupChat {
                     db.log(L.t("Группа"), L.t("Пропущено приглашение (нет шифрования): ") + m.email);
                     continue;
                 }
-                String body = inviteBody(ctx, db, g);
+                String body = inviteBody(ctx, db, g, a);
                 if (body.length() == 0) continue;
                 try {
                     // localId>0 — служебное письмо не показываем отдельным пузырём.
@@ -556,7 +652,7 @@ public final class GroupChat {
 
     /** Рассылает служебное обновление состава/названия без видимого пузыря. */
     public static boolean sendMembership(Context ctx, Db db, Account a, MailGroup g) {
-        return sendMembership(ctx, db, a, g, false, false, false, false);
+        return sendMembership(ctx, db, a, g, false, false, false, false, false);
     }
 
     /**
@@ -566,12 +662,24 @@ public final class GroupChat {
     public static boolean sendMembership(Context ctx, Db db, Account a, MailGroup g,
                                          boolean withAvatar, boolean withBackground,
                                          boolean clearAvatar, boolean clearBackground) {
+        return sendMembership(ctx, db, a, g, withAvatar, withBackground, clearAvatar,
+                clearBackground, false);
+    }
+
+    /**
+     * То же плюс сброс личной аватарки отправителя (clearSenderAvatar).
+     * Имя и новая личная аватарка уходят в каждом служебном обновлении.
+     */
+    public static boolean sendMembership(Context ctx, Db db, Account a, MailGroup g,
+                                         boolean withAvatar, boolean withBackground,
+                                         boolean clearAvatar, boolean clearBackground,
+                                         boolean clearSenderAvatar) {
         if (ctx == null || db == null || a == null || g == null) return false;
         sendInvites(ctx, db, a, g, false);
         String to = join(recipients(db, a, g));
         if (to.length() == 0) return false;
         String body = stateBody(ctx, db, g, a, withAvatar, withBackground,
-                clearAvatar, clearBackground);
+                clearAvatar, clearBackground, clearSenderAvatar);
         if (body.length() == 0) return false;
         try {
             MailService.sendGroup(ctx, db, a, to, g.name, body, null, 1,
@@ -579,6 +687,32 @@ public final class GroupChat {
             return true;
         } catch (Throwable e) {
             db.log(L.t("Группа"), L.t("Не удалось обновить состав: ") + e);
+            return false;
+        }
+    }
+
+    /** Отправляет всем участникам своё групповое имя и аватарку. */
+    public static boolean sendMyProfile(Context ctx, Db db, Account a, MailGroup g,
+                                        boolean clearAvatar) {
+        return sendMembership(ctx, db, a, g, false, false, false, false, clearAvatar);
+    }
+
+    /** Уведомляет участников о выходе и сообщает, чей адрес нужно убрать. */
+    public static boolean sendLeave(Context ctx, Db db, Account a, MailGroup g) {
+        if (ctx == null || db == null || a == null || g == null) return false;
+        String to = join(recipients(db, a, g));
+        if (to.length() == 0) return true;
+        String me = a.email == null ? "" : a.email.trim();
+        if (me.length() == 0) return false;
+        String body = envelopeBody(ctx, db, g, a, "", null, null, "", "",
+                false, false, false, false, false, me);
+        if (body.length() == 0) return false;
+        try {
+            MailService.sendGroup(ctx, db, a, to, g.name, body, null, 1,
+                    g.threadKey, g.groupId);
+            return true;
+        } catch (Throwable e) {
+            db.log(L.t("Группа"), L.t("Не удалось выйти из группы: ") + e);
             return false;
         }
     }
@@ -603,6 +737,8 @@ public final class GroupChat {
         public String background = "";
         public boolean clearAvatar;
         public boolean clearBackground;
+        public String inviterName = "";
+        public String inviterAvatar = "";
         public List<MailGroup.Member> members = new ArrayList<MailGroup.Member>();
     }
 
@@ -619,8 +755,11 @@ public final class GroupChat {
         public String quoteText = "";
         public String avatar = "";
         public String background = "";
+        public String senderAvatar = "";
         public boolean clearAvatar;
         public boolean clearBackground;
+        public boolean clearSenderAvatar;
+        public String leaveEmail = "";
     }
 
     public static class DirectReaction {

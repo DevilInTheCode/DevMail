@@ -332,6 +332,7 @@ public class MainActivity extends Activity {
         applyLangChips();
         applyAutoDl();
         applyDeleteSent();
+        applyDeleteEncrypted();
         applyCircleCamera();
         applyCircleQuality();
         applyCacheSettings();
@@ -536,6 +537,40 @@ public class MainActivity extends Activity {
                     .setPositiveButton(L.t("Включить"), (d, w) -> {
                         getSharedPreferences("ui", MODE_PRIVATE).edit().putBoolean("del_sent", true).apply();
                         applyDeleteSent();
+                    })
+                    .show();
+        });
+    }
+
+    /** Удалять зашифрованные письма с сервера после получения/отправки. */
+    private void applyDeleteEncrypted() {
+        TextView t = (TextView) findViewById(R.id.btnDeleteEncrypted);
+        if (t == null) return;
+        final String label = L.t("Удалять с сервера все зашифрованные письма");
+        final String hintText = L.t("После получения или отправки в зашифрованных диалогах "
+                + "письма с сервера автоматически удаляются, все вложения любого размера "
+                + "автоматически загружаются в диалог.");
+        boolean on = getSharedPreferences("ui", MODE_PRIVATE).getBoolean("del_enc", true);
+        t.setText(label + ": " + L.t(on ? "вкл" : "выкл"));
+        TextView hint = (TextView) findViewById(R.id.deleteEncryptedHint);
+        if (hint != null) hint.setText(hintText);
+        t.setOnClickListener(v -> {
+            boolean now = getSharedPreferences("ui", MODE_PRIVATE)
+                    .getBoolean("del_enc", true);
+            if (now) {
+                getSharedPreferences("ui", MODE_PRIVATE).edit()
+                        .putBoolean("del_enc", false).apply();
+                applyDeleteEncrypted();
+                return;
+            }
+            new AlertDialog.Builder(this)
+                    .setTitle(label)
+                    .setMessage(hintText)
+                    .setNegativeButton(L.t("Отмена"), null)
+                    .setPositiveButton(L.t("Включить"), (d, w) -> {
+                        getSharedPreferences("ui", MODE_PRIVATE).edit()
+                                .putBoolean("del_enc", true).apply();
+                        applyDeleteEncrypted();
                     })
                     .show();
         });

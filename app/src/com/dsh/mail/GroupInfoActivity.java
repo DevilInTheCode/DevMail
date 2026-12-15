@@ -8,6 +8,7 @@ import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.BaseAdapter;
+import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.ListView;
 import android.widget.TextView;
@@ -16,6 +17,7 @@ import android.widget.Toast;
 import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 /** Состав группового чата: кто уже в группе и кого можно добавить. */
 public class GroupInfoActivity extends Activity {
@@ -23,6 +25,7 @@ public class GroupInfoActivity extends Activity {
     private static final int REQ_GROUP_AVATAR = 36;
     private static final int REQ_GROUP_BG_PICK = 37;
     private static final int REQ_GROUP_BG_EDIT = 38;
+    private static final int REQ_MY_AVATAR = 39;
 
     private Db db;
     private String threadKey;
@@ -33,6 +36,10 @@ public class GroupInfoActivity extends Activity {
     private ImageView groupAvatarPreview;
     private TextView groupAvatarLetter;
     private TextView btnGroupBgClear;
+    private ImageView myAvatarPreview;
+    private TextView myAvatarLetter;
+    private TextView btnMyAvatarClear;
+    private EditText myName;
 
     @Override
     protected void onCreate(Bundle b) {
@@ -54,6 +61,15 @@ public class GroupInfoActivity extends Activity {
         groupAvatarPreview = (ImageView) findViewById(R.id.groupAvatarPreview);
         groupAvatarLetter = (TextView) findViewById(R.id.groupAvatarLetter);
         btnGroupBgClear = (TextView) findViewById(R.id.btnGroupBgClear);
+        myAvatarPreview = (ImageView) findViewById(R.id.myAvatarPreview);
+        myAvatarLetter = (TextView) findViewById(R.id.myAvatarLetter);
+        btnMyAvatarClear = (TextView) findViewById(R.id.btnMyAvatarClear);
+        myName = (EditText) findViewById(R.id.myName);
+        findViewById(R.id.btnMyAvatar).setOnClickListener(v -> pickMyAvatar());
+        findViewById(R.id.btnMyAvatarChange).setOnClickListener(v -> pickMyAvatar());
+        btnMyAvatarClear.setOnClickListener(v -> clearMyAvatar());
+        findViewById(R.id.btnSaveMyName).setOnClickListener(v -> saveMyName());
+        findViewById(R.id.btnLeave).setOnClickListener(v -> confirmLeave());
         findViewById(R.id.btnGroupAvatar).setOnClickListener(v -> pickGroupAvatar());
         findViewById(R.id.btnGroupBg).setOnClickListener(v -> pickGroupBg());
         btnGroupBgClear.setOnClickListener(v -> {
@@ -88,6 +104,7 @@ public class GroupInfoActivity extends Activity {
         ((TextView) findViewById(R.id.groupName)).setText(group.name);
         count.setText(L.t("Участников: ") + members.size());
         refreshAppearance();
+        refreshMyProfile();
         list.setAdapter(new MemberAdapter());
     }
 
@@ -98,6 +115,18 @@ public class GroupInfoActivity extends Activity {
         try {
             startActivityForResult(Intent.createChooser(i, L.t("Аватарка группы")),
                     REQ_GROUP_AVATAR);
+        } catch (Exception e) {
+            Toast.makeText(this, L.t("Нет приложения галереи"), Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void pickMyAvatar() {
+        Intent i = new Intent(Intent.ACTION_GET_CONTENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.setType("image/*");
+        try {
+            startActivityForResult(Intent.createChooser(i, L.t("Моя аватарка")),
+                    REQ_MY_AVATAR);
         } catch (Exception e) {
             Toast.makeText(this, L.t("Нет приложения галереи"), Toast.LENGTH_SHORT).show();
         }
@@ -118,6 +147,26 @@ public class GroupInfoActivity extends Activity {
     @Override
     protected void onActivityResult(int req, int res, Intent data) {
         super.onActivityResult(req, res, data);
+        if (req == REQ_MY_AVATAR) {
+            if (res == RESULT_OK && data != null && data.getData() != null) {
+                String me = myEmail();
+                if (group != null && me.length() > 0) {
+                    boolean ok = Avatars.saveSquare(this,
+                            GroupChat.memberAvatarKey(group.groupId, me),
+                            data.getData(), 128);
+                    if (ok) {
+                        reload();
+                        sendProfile(false);
+                        Toast.makeText(this, L.t("Аватарка обновлена"),
+                                Toast.LENGTH_SHORT).show();
+                    } else {
+                        Toast.makeText(this, L.t("Не удалось сохранить фото"),
+                                Toast.LENGTH_SHORT).show();
+                    }
+                }
+            }
+            return;
+        }
         if (req == REQ_GROUP_AVATAR) {
             if (res == RESULT_OK && data != null && data.getData() != null) {
                 boolean ok = Avatars.saveSquare(this, GroupChat.avatarKey(group.groupId),
@@ -191,6 +240,127 @@ public class GroupInfoActivity extends Activity {
                 withAvatar, withBackground, clearAvatar, clearBackground)).start();
     }
 
+    private String myEmail() {
+        Account a = group == null ? null : db.account(group.accountId);
+        return a == null || a.email == null ? ""
+                : a.email.trim().toLowerCase(Locale.ROOT);
+    }
+
+    /** Собственное имя и аватарка в этом чате. */
+    private void refreshMyProfile() {
+        if (group == null || myAvatarPreview == null) return;
+        String me = myEmail();
+        String display = "";
+        for (MailGroup.Member m : members) {
+            if (m != null && m.email != null && m.email.equalsIgnoreCase(me)
+                    && m.name != null && m.name.trim().length() > 0) {
+                display = m.name.trim();
+                break;
+            }
+        }
+        if (display.length() == 0) {
+            Account a = db.account(group.accountId);
+            display = a == null || a.title() == null ? "" : a.title().trim();
+        }
+        if (myName != null && !myName.hasFocus()) myName.setText(display);
+        if (myAvatarLetter != null) {
+            myAvatarLetter.setText(Ui.initials(display, me));
+            myAvatarLetter.setBackground(Ui.circle(Ui.avatarColor(me)));
+        }
+        Bitmap bm = me.length() == 0 ? null : Avatars.load(this,
+                GroupChat.memberAvatarKey(group.groupId, me), Ui.dp(this, 56));
+        if (bm != null) {
+            myAvatarPreview.setImageBitmap(bm);
+            myAvatarPreview.setVisibility(View.VISIBLE);
+            if (myAvatarLetter != null) myAvatarLetter.setVisibility(View.GONE);
+            if (btnMyAvatarClear != null) btnMyAvatarClear.setVisibility(View.VISIBLE);
+        } else {
+            myAvatarPreview.setImageDrawable(null);
+            myAvatarPreview.setVisibility(View.GONE);
+            if (myAvatarLetter != null) myAvatarLetter.setVisibility(View.VISIBLE);
+            if (btnMyAvatarClear != null) btnMyAvatarClear.setVisibility(View.GONE);
+        }
+    }
+
+    private void clearMyAvatar() {
+        if (group == null) return;
+        String me = myEmail();
+        if (me.length() == 0) return;
+        Avatars.remove(this, GroupChat.memberAvatarKey(group.groupId, me));
+        reload();
+        sendProfile(true);
+        Toast.makeText(this, L.t("Аватарка убрана"), Toast.LENGTH_SHORT).show();
+    }
+
+    private void saveMyName() {
+        if (group == null || myName == null) return;
+        String name = myName.getText().toString().trim();
+        if (name.length() == 0) {
+            Toast.makeText(this, L.t("Введите имя"), Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (name.length() > 40) name = name.substring(0, 40);
+        String me = myEmail();
+        if (me.length() == 0) return;
+        db.setGroupMemberName(threadKey, me, name);
+        reload();
+        sendProfile(false);
+        Toast.makeText(this, L.t("Имя обновлено"), Toast.LENGTH_SHORT).show();
+    }
+
+    private void sendProfile(final boolean clearAvatar) {
+        final MailGroup g = db.group(threadKey);
+        final Account a = g == null ? null : db.account(g.accountId);
+        if (g == null || a == null) return;
+        new Thread(() -> GroupChat.sendMyProfile(GroupInfoActivity.this, db, a, g,
+                clearAvatar)).start();
+    }
+
+    private void confirmLeave() {
+        if (group == null) return;
+        new android.app.AlertDialog.Builder(this)
+                .setTitle(L.t("Выйти из группы?"))
+                .setMessage(L.t("Вы будете удалены из группы у всех участников. "
+                        + "Переписка на этом телефоне будет удалена."))
+                .setNegativeButton(L.t("Отмена"), null)
+                .setPositiveButton(L.t("Выйти"), (d, w) -> leaveGroup())
+                .show();
+    }
+
+    private void leaveGroup() {
+        final MailGroup g = db.group(threadKey);
+        final Account a = g == null ? null : db.account(g.accountId);
+        if (g == null || a == null) return;
+        final String me = myEmail();
+        new Thread(() -> {
+            boolean ok = GroupChat.sendLeave(GroupInfoActivity.this, db, a, g);
+            if (ok) {
+                db.leaveGroup(threadKey);
+                try {
+                    Avatars.remove(GroupInfoActivity.this, GroupChat.avatarKey(g.groupId));
+                    if (me.length() > 0) {
+                        Avatars.remove(GroupInfoActivity.this,
+                                GroupChat.memberAvatarKey(g.groupId, me));
+                    }
+                    GroupChat.clearBackground(GroupInfoActivity.this, db, threadKey);
+                } catch (Throwable ignored) {
+                }
+            }
+            final boolean done = ok;
+            runOnUiThread(() -> {
+                if (done) {
+                    Toast.makeText(GroupInfoActivity.this, L.t("Вы вышли из группы"),
+                            Toast.LENGTH_SHORT).show();
+                    finish();
+                } else {
+                    Toast.makeText(GroupInfoActivity.this,
+                            L.t("Не удалось выйти из группы. Проверьте соединение."),
+                            Toast.LENGTH_LONG).show();
+                }
+            });
+        }).start();
+    }
+
     private class MemberAdapter extends BaseAdapter {
         @Override
         public int getCount() {
@@ -216,8 +386,19 @@ public class GroupInfoActivity extends Activity {
             }
             MailGroup.Member m = members.get(position);
             TextView avatar = (TextView) v.findViewById(R.id.avatar);
+            ImageView avatarImg = (ImageView) v.findViewById(R.id.avatarImg);
             avatar.setText(Ui.initials(m.name, m.email));
             avatar.setBackground(Ui.circle(Ui.avatarColor(m.email)));
+            Bitmap bm = group == null ? null : Avatars.load(GroupInfoActivity.this,
+                    GroupChat.memberAvatarKey(group.groupId, m.email), Ui.dp(GroupInfoActivity.this, 40));
+            if (bm != null && avatarImg != null) {
+                avatarImg.setImageBitmap(bm);
+                avatarImg.setVisibility(View.VISIBLE);
+                avatar.setVisibility(View.GONE);
+            } else {
+                if (avatarImg != null) avatarImg.setVisibility(View.GONE);
+                avatar.setVisibility(View.VISIBLE);
+            }
             ((TextView) v.findViewById(R.id.name)).setText(
                     m.name == null || m.name.trim().length() == 0 ? m.email : m.name);
             ((TextView) v.findViewById(R.id.email)).setText(m.email);

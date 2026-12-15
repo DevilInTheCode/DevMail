@@ -1161,6 +1161,11 @@ public class ChatActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        // Если чат удалили (например, вышли из группы), не показываем его снова.
+        if (groupChat && db.group(threadKey) == null) {
+            finish();
+            return;
+        }
         LiveSync.setListener(this::onLiveMail);
         LiveSync.poke();
         load();
@@ -3353,7 +3358,7 @@ public class ChatActivity extends Activity {
             qText = "";
         }
         final String fGroupBody = groupChat
-                ? GroupChat.messageBody(db, group, acc, text, null, null, qAuthor, qText) : "";
+                ? GroupChat.messageBody(ChatActivity.this, db, group, acc, text, null, null, qAuthor, qText) : "";
 
         // Шифрованные вложения после base64 «толстеют» на треть, а сервер режет
         // письмо по своему лимиту (25 МБ mail.ru/gmail/yandex, 20 МБ outlook).

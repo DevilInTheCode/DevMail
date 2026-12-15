@@ -15,7 +15,7 @@ import java.util.Map;
 public class Db extends SQLiteOpenHelper {
 
     private static final String NAME = "mail.db";
-    private static final int VERSION = 19;
+    private static final int VERSION = 20;
 
     private final Context appCtx;
 
@@ -56,7 +56,9 @@ public class Db extends SQLiteOpenHelper {
         d.execSQL("CREATE TABLE groups (thread_key TEXT PRIMARY KEY, account_id INTEGER,"
                 + " group_id TEXT, name TEXT, created INTEGER)");
         d.execSQL("CREATE TABLE group_members (thread_key TEXT, email TEXT, name TEXT,"
-                + " invited INTEGER DEFAULT 0, added INTEGER, PRIMARY KEY(thread_key, email))");
+                + " invited INTEGER DEFAULT 0, added INTEGER, removed INTEGER DEFAULT 0,"
+                + " PRIMARY KEY(thread_key, email))");
+        d.execSQL("CREATE TABLE deleted_groups (thread_key TEXT PRIMARY KEY, ts INTEGER)");
         d.execSQL("CREATE TABLE reactions (thread_key TEXT, account_id INTEGER, target_msgid TEXT,"
                 + " reactor TEXT, emoji TEXT, ts INTEGER, PRIMARY KEY(thread_key, target_msgid, reactor))");
     }
@@ -81,6 +83,19 @@ public class Db extends SQLiteOpenHelper {
                 d.execSQL("CREATE TABLE IF NOT EXISTS reactions (thread_key TEXT, account_id INTEGER,"
                         + " target_msgid TEXT, reactor TEXT, emoji TEXT, ts INTEGER,"
                         + " PRIMARY KEY(thread_key, target_msgid, reactor))");
+            } catch (Exception ignored) {
+            }
+        }
+        if (oldV < 20) {
+            // Участник мог выйти из группы: помечаем его removed, чтобы старые
+            // списки состава не могли вернуть контакт в получатели.
+            try {
+                d.execSQL("ALTER TABLE group_members ADD COLUMN removed INTEGER DEFAULT 0");
+            } catch (Exception ignored) {
+            }
+            try {
+                d.execSQL("CREATE TABLE IF NOT EXISTS deleted_groups (thread_key TEXT PRIMARY KEY,"
+                        + " ts INTEGER)");
             } catch (Exception ignored) {
             }
         }
@@ -444,6 +459,27 @@ public class Db extends SQLiteOpenHelper {
                 new String[]{String.valueOf(accountId), folder, String.valueOf(uid)});
         try {
             return c.moveToFirst() ? c.getLong(0) : 0;
+        } finally {
+            c.close();
+        }
+    }
+
+    /**
+     * Шифрованное письмо уже расшифровано (в том числе маскировка). Такие
+     * письма можно убирать с сервера, не рискуя потерять ещё не открытый текст.
+     */
+    public boolean isDecodedEncryptedMessage(long id) {
+        Cursor c = getReadableDatabase().rawQuery(
+                "SELECT enc, body FROM messages WHERE id=? LIMIT 1",
+                new String[]{String.valueOf(id)});
+        try {
+            if (c.moveToFirst()) {
+                String body = c.isNull(1) ? "" : c.getString(1);
+                return c.getInt(0) == 1 && body != null && !body.startsWith("\uD83D\uDD12");
+            }
+            return false;
+        } catch (Exception ignored) {
+            return false;
         } finally {
             c.close();
         }
@@ -909,12 +945,81 @@ public class Db extends SQLiteOpenHelper {
         }
     }
 
+    /** Добавление участника вручную: пользователь может вернуть вышедшего контакта. */
+    public void addGroupMembersExplicit(String threadKey, List<MailGroup.Member> members) {
+        if (threadKey == null || members == null) return;
+        for (MailGroup.Member m : members) {
+            if (m == null || m.email == null || m.email.trim().length() == 0) continue;
+            String email = m.email.trim().toLowerCase(Locale.ROOT);
+            ContentValues v = new ContentValues();
+            v.put("thread_key", threadKey);
+            v.put("email", email);
+            v.put("name", m.name == null ? "" : m.name.trim());
+            v.put("invited", m.invited ? 1 : 0);
+            v.put("added", System.currentTimeMillis());
+            v.put("removed", 0);
+            try {
+                getWritableDatabase().insertWithOnConflict("group_members", null, v,
+                        SQLiteDatabase.CONFLICT_IGNORE);
+                getWritableDatabase().execSQL(
+                        "UPDATE group_members SET name=?, invited=?, removed=0"
+                                + " WHERE thread_key=? AND email=?",
+                        new Object[]{m.name == null ? "" : m.name.trim(),
+                                m.invited ? 1 : 0, threadKey, email});
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    /** Мягкое удаление участника: его старые сообщения и состав не возвращают его в получатели. */
+    public void removeGroupMember(String threadKey, String email) {
+        if (threadKey == null || email == null) return;
+        try {
+            getWritableDatabase().execSQL(
+                    "UPDATE group_members SET removed=1 WHERE thread_key=? AND email=?",
+                    new Object[]{threadKey, email.trim().toLowerCase(Locale.ROOT)});
+        } catch (Exception ignored) {
+        }
+    }
+
+    /** Имя участника группы (например, собственное отображаемое имя в чате). */
+    public void setGroupMemberName(String threadKey, String email, String name) {
+        if (threadKey == null || email == null || name == null) return;
+        String e = email.trim().toLowerCase(Locale.ROOT);
+        try {
+            ContentValues v = new ContentValues();
+            v.put("thread_key", threadKey);
+            v.put("email", e);
+            v.put("name", name.trim());
+            v.put("invited", 1);
+            v.put("added", System.currentTimeMillis());
+            getWritableDatabase().insertWithOnConflict("group_members", null, v,
+                    SQLiteDatabase.CONFLICT_IGNORE);
+            getWritableDatabase().execSQL(
+                    "UPDATE group_members SET name=? WHERE thread_key=? AND email=?",
+                    new Object[]{name.trim(), threadKey, e});
+        } catch (Exception ignored) {
+        }
+    }
+
+    /** Обновляем имя автора в уже сохранённых групповых сообщениях. */
+    public void updateGroupSenderName(String threadKey, String email, String name) {
+        if (threadKey == null || email == null || name == null) return;
+        try {
+            getWritableDatabase().execSQL(
+                    "UPDATE messages SET peer_name=? WHERE thread_key=? AND outgoing=0"
+                            + " AND lower(peer_email)=lower(?)",
+                    new Object[]{name.trim(), threadKey, email.trim()});
+        } catch (Exception ignored) {
+        }
+    }
+
     public List<MailGroup.Member> groupMembers(String threadKey) {
         List<MailGroup.Member> out = new ArrayList<MailGroup.Member>();
         if (threadKey == null) return out;
         Cursor c = getReadableDatabase().rawQuery(
                 "SELECT email, name, invited FROM group_members WHERE thread_key=?"
-                        + " ORDER BY email", new String[]{threadKey});
+                        + " AND removed=0 ORDER BY email", new String[]{threadKey});
         try {
             while (c.moveToNext()) {
                 out.add(new MailGroup.Member(c.getString(0), c.getString(1),
@@ -930,7 +1035,7 @@ public class Db extends SQLiteOpenHelper {
     public int groupMemberCount(String threadKey) {
         if (threadKey == null || threadKey.length() == 0) return 0;
         Cursor c = getReadableDatabase().rawQuery(
-                "SELECT COUNT(*) FROM group_members WHERE thread_key=?",
+                "SELECT COUNT(*) FROM group_members WHERE thread_key=? AND removed=0",
                 new String[]{threadKey});
         try {
             if (c.moveToFirst()) return c.getInt(0);
@@ -944,7 +1049,8 @@ public class Db extends SQLiteOpenHelper {
     public boolean isGroupMember(String threadKey, String email) {
         if (threadKey == null || email == null) return false;
         Cursor c = getReadableDatabase().rawQuery(
-                "SELECT 1 FROM group_members WHERE thread_key=? AND email=? LIMIT 1",
+                "SELECT 1 FROM group_members WHERE thread_key=? AND email=?"
+                        + " AND removed=0 LIMIT 1",
                 new String[]{threadKey, email.trim().toLowerCase(Locale.ROOT)});
         try {
             return c.moveToFirst();
@@ -959,10 +1065,52 @@ public class Db extends SQLiteOpenHelper {
         if (threadKey == null || email == null) return;
         try {
             getWritableDatabase().execSQL(
-                    "UPDATE group_members SET invited=1 WHERE thread_key=? AND email=?",
+                    "UPDATE group_members SET invited=1 WHERE thread_key=? AND email=?"
+                            + " AND removed=0",
                     new Object[]{threadKey, email.trim().toLowerCase(Locale.ROOT)});
         } catch (Exception ignored) {
         }
+    }
+
+    /** Группа, из которой пользователь вышел: новые письма не должны её воскрешать. */
+    public boolean isGroupLeft(String threadKey) {
+        if (threadKey == null) return false;
+        Cursor c = getReadableDatabase().rawQuery(
+                "SELECT 1 FROM deleted_groups WHERE thread_key=? LIMIT 1",
+                new String[]{threadKey});
+        try {
+            return c.moveToFirst();
+        } catch (Exception ignored) {
+            return false;
+        } finally {
+            c.close();
+        }
+    }
+
+    /** Свежее приглашение возвращает группу в список. */
+    public void clearGroupLeft(String threadKey) {
+        if (threadKey == null) return;
+        try {
+            getWritableDatabase().delete("deleted_groups", "thread_key=?",
+                    new String[]{threadKey});
+        } catch (Exception ignored) {
+        }
+    }
+
+    /** Выход: убираем переписку, состав, ключ и само пространство группы. */
+    public void leaveGroup(String threadKey) {
+        if (threadKey == null) return;
+        deleteChat(threadKey);
+        SQLiteDatabase d = getWritableDatabase();
+        d.delete("groups", "thread_key=?", new String[]{threadKey});
+        d.delete("group_members", "thread_key=?", new String[]{threadKey});
+        d.delete("crypto", "thread_key=?", new String[]{threadKey});
+        d.delete("chat_names", "thread_key=?", new String[]{threadKey});
+        d.delete("chat_flags", "thread_key=?", new String[]{threadKey});
+        ContentValues v = new ContentValues();
+        v.put("thread_key", threadKey);
+        v.put("ts", System.currentTimeMillis());
+        d.insertWithOnConflict("deleted_groups", null, v, SQLiteDatabase.CONFLICT_REPLACE);
     }
 
     /** Одна реакция автора на сообщение; пустой emoji удаляет её. */

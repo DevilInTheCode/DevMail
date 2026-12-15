@@ -108,6 +108,114 @@
         </LinearLayout>
     </LinearLayout>
 
+    <LinearLayout
+        android:id="@+id/mySettingsBox"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical">
+
+        <TextView
+            style="@style/Section"
+            android:text="Мои настройки" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingLeft="16dp"
+            android:paddingRight="16dp"
+            android:paddingBottom="4dp">
+
+            <FrameLayout
+                android:id="@+id/btnMyAvatar"
+                android:layout_width="56dp"
+                android:layout_height="56dp">
+
+                <TextView
+                    android:id="@+id/myAvatarLetter"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:background="@drawable/avatar_bg"
+                    android:gravity="center"
+                    android:text="Я"
+                    android:textColor="#FFFFFFFF"
+                    android:textSize="22sp"
+                    android:textStyle="bold" />
+
+                <ImageView
+                    android:id="@+id/myAvatarPreview"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:scaleType="centerCrop"
+                    android:visibility="gone" />
+            </FrameLayout>
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginLeft="14dp"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <TextView
+                    android:id="@+id/btnMyAvatarChange"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:paddingTop="3dp"
+                    android:paddingBottom="3dp"
+                    android:text="Сменить мою аватарку"
+                    android:textColor="?attr/c_accent"
+                    android:textSize="13sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/btnMyAvatarClear"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:paddingTop="3dp"
+                    android:paddingBottom="3dp"
+                    android:text="Убрать мою аватарку"
+                    android:textColor="?attr/c_text2"
+                    android:textSize="13sp"
+                    android:visibility="gone" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingLeft="18dp"
+            android:paddingRight="18dp"
+            android:paddingTop="4dp"
+            android:paddingBottom="8dp">
+
+            <EditText
+                android:id="@+id/myName"
+                style="@style/FieldSmall"
+                android:hint="Моё имя в чате"
+                android:inputType="textPersonName"
+                android:maxLength="40" />
+
+            <TextView
+                android:id="@+id/btnSaveMyName"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginLeft="8dp"
+                android:background="@drawable/btn_ghost"
+                android:paddingLeft="14dp"
+                android:paddingRight="14dp"
+                android:paddingTop="13dp"
+                android:paddingBottom="13dp"
+                android:text="Сохранить"
+                android:textColor="?attr/c_accent"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+    </LinearLayout>
+
     <TextView
         android:id="@+id/groupName"
         android:layout_width="match_parent"
@@ -144,4 +252,10 @@
         android:id="@+id/btnAdd"
         style="@style/Action"
         android:text="Добавить участников" />
+
+    <TextView
+        android:id="@+id/btnLeave"
+        style="@style/ActionGhost"
+        android:text="Выйти из группы"
+        android:textColor="?attr/c_danger" />
 </LinearLayout>

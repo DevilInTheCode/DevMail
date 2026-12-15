@@ -94,7 +94,7 @@ public class MailActionReceiver extends BroadcastReceiver {
                         try {
                             GroupChat.sendInvites(ctx, db, a, g, false);
                             String msgid = MailService.sendGroup(ctx, db, a, to, subject,
-                                    GroupChat.messageBody(db, g, a, body, null, null),
+                                    GroupChat.messageBody(ctx, db, g, a, body, null, null),
                                     null, localId, thread, g.groupId);
                             db.finishSend(localId, msgid, MailMessage.ST_SENT);
                         } catch (Throwable sendError) {
