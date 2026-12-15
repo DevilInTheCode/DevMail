@@ -707,7 +707,8 @@ public class ChatActivity extends Activity {
                     Toast.makeText(this, L.t("Маскировка обновлена — участникам отправляются приглашения"),
                             Toast.LENGTH_LONG).show();
                 } else {
-                    Toast.makeText(this, L.t("Маскировка включена — отправьте собеседнику новую ссылку-приглашение"),
+                    sendMaskCommand();
+                    Toast.makeText(this, L.t("Маскировка включена — команда отправляется собеседнику"),
                             Toast.LENGTH_LONG).show();
                 }
             } else {
@@ -715,7 +716,9 @@ public class ChatActivity extends Activity {
                 maskSpin.setVisibility(View.GONE);
                 maskHint.setVisibility(View.GONE);
                 if (groupChat) resendGroupInvites();
-                Toast.makeText(this, L.t("Маскировка выключена"), Toast.LENGTH_SHORT).show();
+                else sendMaskCommand();
+                Toast.makeText(this, L.t("Маскировка выключена — команда отправляется собеседнику"),
+                        Toast.LENGTH_SHORT).show();
             }
             applyEncUi();
         });
@@ -729,6 +732,7 @@ public class ChatActivity extends Activity {
                     db.setMask(threadKey, position + 1, null);
                     maskHint.setText(maskHintText(position + 1));
                     if (groupChat) resendGroupInvites();
+                    else sendMaskCommand();
                 }
             }
 
@@ -806,8 +810,26 @@ public class ChatActivity extends Activity {
                     + "картой. Ключ у собеседника уже есть — новая ссылка не нужна.");
         }
         return L.t("Письма будут выглядеть как обычные фразы: «Инженер отправил новый "
-                + "отчёт». Собеседнику нужна новая ссылка-приглашение — в ней передаются "
-                + "словарь и seed.");
+                + "отчёт». Команда маскировки уйдёт собеседнику автоматически, ключ менять "
+                + "не нужно.");
+    }
+
+    /** Отправляет команду маскировки текущим ключом, без новой ссылки. */
+    private void sendMaskCommand() {
+        if (groupChat) return;
+        final String to = peerEmail;
+        final String th = threadKey;
+        final long acc = accountId;
+        final Context app = getApplicationContext();
+        if (to == null || to.trim().length() == 0) return;
+        new Thread(() -> {
+            try {
+                Account a = db.account(acc);
+                if (a != null) MaskCommand.send(app, db, a, th, to);
+            } catch (Throwable e) {
+                db.log(L.t("Маскировка"), L.t("Не удалось отправить команду маскировки: ") + e);
+            }
+        }).start();
     }
 
     private void showMyQr() {

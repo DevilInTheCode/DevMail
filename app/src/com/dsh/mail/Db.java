@@ -1131,6 +1131,27 @@ public class Db extends SQLiteOpenHelper {
         }
     }
 
+    /**
+     * Убирает переписку из групп, из которых пользователь уже вышел.
+     * Нужна для веток, созданных поздними письмами до исправления: такие
+     * сообщения после выхода больше не принимаются, а старые надо вычистить.
+     */
+    public void purgeLeftGroupChats() {
+        List<String> keys = new ArrayList<>();
+        Cursor c = null;
+        try {
+            c = getReadableDatabase().rawQuery(
+                    "SELECT dg.thread_key FROM deleted_groups dg"
+                            + " WHERE EXISTS (SELECT 1 FROM messages m"
+                            + " WHERE m.thread_key=dg.thread_key)", null);
+            while (c.moveToNext()) keys.add(c.getString(0));
+        } catch (Exception ignored) {
+        } finally {
+            if (c != null) c.close();
+        }
+        for (String key : keys) deleteChat(key);
+    }
+
     /** Свежее приглашение возвращает группу в список. */
     public void clearGroupLeft(String threadKey) {
         if (threadKey == null) return;

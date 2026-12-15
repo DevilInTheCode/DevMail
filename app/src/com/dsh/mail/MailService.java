@@ -640,6 +640,15 @@ public final class MailService {
         String groupThread0 = groupHeader.length() > 0
                 ? (headerGroup != null ? headerGroup.threadKey
                 : GroupChat.threadKey(a.id, groupHeader)) : null;
+        // После явного выхода из группы старые письма (в том числе ещё не
+        // доставленные) не должны воскрешать чат или создавать ветку без
+        // записи группы: открыть её всё равно нельзя.
+        if (groupHeader.length() > 0
+                && db.isGroupLeft(GroupChat.threadKey(a.id, groupHeader))) {
+            groupMail[0] = true;
+            if (raw != null) raw.delete();
+            return true;
+        }
 
         Address[] fromArr = null;
         try {
@@ -819,6 +828,14 @@ public final class MailService {
                 }
             }
         }
+        // Прямое письмо могло быть замаскировано с новым seed. Заголовок
+        // содержит именно тот набор/seed, которым оно закодировано, поэтому
+        // применяем его до расшифровки. Для групп это уже сделано выше.
+        if (groupHeader.length() == 0 && chatKey != null
+                && hdr(src, "X-DevMail-Mask").length() > 0
+                && !E2E.looksEncrypted(body)) {
+            applyHeaderMask(db, msgThread, hdr(src, "X-DevMail-Mask"));
+        }
         if (!enc && E2E.looksEncrypted(body)) {
             enc = true;
             String[] chatMarkers = chatKey == null ? null : db.chatMarkers(msgThread);
@@ -860,6 +877,28 @@ public final class MailService {
             } else if (Mask.isHtmlMaskLike(htmlSrc)) {
                 // То же для тепловой карты: рисунок запоминаем целиком.
                 encRaw = htmlSrc;
+            }
+        }
+
+        // Команда маскировки из уже установленного диалога. Приходит обычным
+        // зашифрованным блоком, чтобы получатель смог её прочитать до смены
+        // словаря, и применяется без новой ссылки и без смены ключа.
+        if (MaskCommand.is(body) && enc && decryptedOk && chatKey != null
+                && groupHeader.length() == 0) {
+            MaskCommand.Cmd mc = MaskCommand.parse(body);
+            if (mc != null) {
+                MaskCommand.apply(db, msgThread, mc);
+                String eventId = msgid != null && msgid.length() > 0
+                        ? msgid : String.valueOf(body.hashCode());
+                db.addLocalEvent(a.id, msgThread,
+                        mc.dict == 0 ? L.t("Собеседник выключил маскировку")
+                                : L.t("Собеседник включил или изменил маскировку"),
+                        peerEmail, peerName, false, "mask:" + eventId);
+                if (folderKind == FOLDER_INBOX && AttachStore.cleanupEncrypted(ctx)) {
+                    cleanupMail[0] = true;
+                }
+                if (raw != null) raw.delete();
+                return true;
             }
         }
 
@@ -1741,13 +1780,13 @@ public final class MailService {
         m.setHeader("X-DevMail-Mid", msgid);
         if (groupId != null && groupId.length() > 0) {
             m.setHeader("Chat-Group-ID", groupId);
-            // Маска — общий настрой группы, но письма могут разойтись по
-            // времени с приглашением. Кладём использованный seed в заголовок,
-            // чтобы получатель смог снять маску именно этим письмом.
-            if (usedMask >= 1 && usedMask <= Mask.IDS.length
-                    && Mask.validSeed(usedMaskSeed)) {
-                m.setHeader("X-DevMail-Mask", usedMask + ":" + usedMaskSeed);
-            }
+        }
+        // Маска может разойтись по времени с командой/приглашением. Кладём
+        // использованный набор и seed в заголовок, чтобы получатель смог снять
+        // маску именно этим письмом — и в группе, и в личном диалоге.
+        if (usedMask >= 1 && usedMask <= Mask.IDS.length
+                && Mask.validSeed(usedMaskSeed)) {
+            m.setHeader("X-DevMail-Mask", usedMask + ":" + usedMaskSeed);
         }
 
         if (!wireFiles.isEmpty()) {

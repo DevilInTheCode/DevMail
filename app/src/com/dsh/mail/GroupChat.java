@@ -559,7 +559,7 @@ public final class GroupChat {
     /** Любой внутренний служебный префикс — такое письмо нельзя показывать текстом. */
     public static boolean isProtocolBody(String body) {
         return isGroupMessage(body) || isInvite(body) || isDirectReaction(body)
-                || isPair(body);
+                || isPair(body) || MaskCommand.is(body);
     }
 
     private static JSONArray eventJson(List<Event> events) {

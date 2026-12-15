@@ -579,10 +579,12 @@ public final class L {
         DICT.put("English nature words", "English nature words");
         DICT.put("Маскировка выключена", "Masking off");
         DICT.put("Маскировка: ", "Masking: ");
-        DICT.put("Письма будут выглядеть как обычные фразы: «Инженер отправил новый отчёт». Собеседнику нужна новая ссылка-приглашение — в ней передаются словарь и seed.",
-                "Messages will look like ordinary phrases. The other side needs a fresh invite link — it carries the word list and seed.");
-        DICT.put("Маскировка включена — отправьте собеседнику новую ссылку-приглашение",
-                "Masking on — send the invite link again so the other side gets the dictionary");
+        DICT.put("Письма будут выглядеть как обычные фразы: «Инженер отправил новый отчёт». Команда маскировки уйдёт собеседнику автоматически, ключ менять не нужно.",
+                "Messages will look like ordinary phrases. The masking command is sent to the other side automatically; the key stays the same.");
+        DICT.put("Маскировка включена — команда отправляется собеседнику",
+                "Masking on — the command is being sent to the other side");
+        DICT.put("Маскировка выключена — команда отправляется собеседнику",
+                "Masking off — the command is being sent to the other side");
         DICT.put("В ссылку также входит набор слов для маскировки.",
                 "The link also carries the word list for masking.");
         DICT.put("Не удалось замаскировать письмо", "Could not mask the message");
@@ -733,6 +735,12 @@ public final class L {
         DICT.put("Участник %s добавил нового участника", "%s added a new participant");
         DICT.put("Участник %s добавил: %s", "%s added: %s");
         DICT.put("Участник %s вышел из группы", "%s left the group");
+        DICT.put("Собеседник выключил маскировку", "The other side turned masking off");
+        DICT.put("Собеседник включил или изменил маскировку", "The other side turned on or changed masking");
+        DICT.put("Не удалось отправить команду маскировки: ", "Could not send the masking command: ");
+        DICT.put("по умолчанию", "default");
+        DICT.put("Вернуть стандартный фон", "Restore the default background");
+        DICT.put("Стандартный фон восстановлен", "Default background restored");
     }
 
     public static void init(Context c) {

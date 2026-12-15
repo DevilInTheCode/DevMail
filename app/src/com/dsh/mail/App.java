@@ -32,7 +32,9 @@ public class App extends Application {
         // Делаем это в фоне, чтобы не тормозить запуск.
         new Thread(() -> {
             try {
-                new Db(App.this).sanitizeProtocolBodies();
+                Db db = new Db(App.this);
+                db.sanitizeProtocolBodies();
+                db.purgeLeftGroupChats();
             } catch (Throwable ignored) {
             }
         }).start();

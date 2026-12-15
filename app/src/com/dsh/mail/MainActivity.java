@@ -17,6 +17,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.view.Gravity;
 import android.view.View;
 import android.widget.EditText;
 import android.widget.LinearLayout;
@@ -907,7 +908,7 @@ public class MainActivity extends Activity {
     private void showListBgMenu() {
         final boolean has = listBgPath() != null;
         String[] items = has
-                ? new String[]{L.t("Выбрать изображение"), L.t("Убрать фон")}
+                ? new String[]{L.t("Выбрать изображение"), L.t("Вернуть стандартный фон")}
                 : new String[]{L.t("Выбрать изображение")};
         new AlertDialog.Builder(this)
                 .setTitle(L.t("Фон списка"))
@@ -965,41 +966,63 @@ public class MainActivity extends Activity {
         }
         appPrefs().edit().remove("list_bg_image").apply();
         applyListStyle();
-        Toast.makeText(this, L.t("Фон убран"), Toast.LENGTH_SHORT).show();
+        Toast.makeText(this, L.t("Стандартный фон восстановлен"), Toast.LENGTH_SHORT).show();
     }
 
+    /**
+     * Фон списка: стандартная картинка из ресурса или выбранный пользователем
+     * файл. Масштабируем по высоте экрана и обрезаем края по центру, чтобы
+     * заполнить весь экран и не искажать пропорции изображения.
+     */
     private Bitmap loadListBg(String path) {
+        int sw = Math.max(1, getResources().getDisplayMetrics().widthPixels);
+        int sh = Math.max(1, getResources().getDisplayMetrics().heightPixels);
         BitmapFactory.Options o = new BitmapFactory.Options();
         o.inJustDecodeBounds = true;
-        BitmapFactory.decodeFile(path, o);
+        if (path == null) {
+            BitmapFactory.decodeResource(getResources(), R.drawable.list_bg_default, o);
+        } else {
+            BitmapFactory.decodeFile(path, o);
+        }
         int w = o.outWidth;
         int h = o.outHeight;
         if (w <= 0 || h <= 0) return null;
-        int sw = Math.max(1, getResources().getDisplayMetrics().widthPixels);
-        int sh = Math.max(1, getResources().getDisplayMetrics().heightPixels);
         int sample = 1;
         while (w / (sample * 2) >= sw && h / (sample * 2) >= sh) sample *= 2;
         o.inJustDecodeBounds = false;
         o.inSampleSize = sample;
-        return BitmapFactory.decodeFile(path, o);
+        Bitmap src = path == null
+                ? BitmapFactory.decodeResource(getResources(), R.drawable.list_bg_default, o)
+                : BitmapFactory.decodeFile(path, o);
+        if (src == null) return null;
+        float scale = Math.max((float) sw / src.getWidth(), (float) sh / src.getHeight());
+        int nw = Math.max(sw, Math.round(src.getWidth() * scale));
+        int nh = Math.max(sh, Math.round(src.getHeight() * scale));
+        Bitmap scaled = Bitmap.createScaledBitmap(src, nw, nh, true);
+        if (scaled != src) src.recycle();
+        int left = Math.max(0, (nw - sw) / 2);
+        int top = Math.max(0, (nh - sh) / 2);
+        Bitmap out = Bitmap.createBitmap(scaled, left, top,
+                Math.min(sw, nw), Math.min(sh, nh));
+        if (out != scaled) scaled.recycle();
+        return out;
     }
 
     private void applyListStyle() {
         if (listChats != null) {
             String path = listBgPath();
             Bitmap bmp = null;
-            if (path != null) {
-                try {
-                    bmp = loadListBg(path);
-                } catch (Throwable ignored) {
-                }
+            try {
+                bmp = loadListBg(path);
+            } catch (Throwable ignored) {
             }
             if (bmp == null) {
                 int color = Ui.attr(this, R.attr.c_bg);
                 listChats.setBackgroundColor(color);
                 listChats.setCacheColorHint(color);
             } else {
-                Drawable photo = new BitmapDrawable(getResources(), bmp);
+                BitmapDrawable photo = new BitmapDrawable(getResources(), bmp);
+                photo.setGravity(Gravity.CENTER);
                 GradientDrawable scrim = new GradientDrawable();
                 scrim.setColor(0x4D000000);
                 listChats.setBackground(new LayerDrawable(new Drawable[]{photo, scrim}));
@@ -1009,7 +1032,7 @@ public class MainActivity extends Activity {
         TextView b = (TextView) findViewById(R.id.btnListBg);
         if (b != null) {
             b.setText(L.t("Фон списка") + ": "
-                    + (listBgPath() == null ? L.t("как в теме") : L.t("изображение")));
+                    + (listBgPath() == null ? L.t("по умолчанию") : L.t("изображение")));
         }
         applyRowAlpha();
         applyBlacklistRow();
