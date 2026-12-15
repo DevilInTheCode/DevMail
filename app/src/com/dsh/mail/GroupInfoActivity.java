@@ -156,7 +156,7 @@ public class GroupInfoActivity extends Activity {
                             data.getData(), 128);
                     if (ok) {
                         reload();
-                        sendProfile(false);
+                        sendProfile(false, GroupChat.Event.of("selfavatar"));
                         Toast.makeText(this, L.t("Аватарка обновлена"),
                                 Toast.LENGTH_SHORT).show();
                     } else {
@@ -236,8 +236,13 @@ public class GroupInfoActivity extends Activity {
         final MailGroup g = db.group(threadKey);
         final Account a = g == null ? null : db.account(g.accountId);
         if (g == null || a == null) return;
+        List<GroupChat.Event> events = new ArrayList<GroupChat.Event>();
+        if (withAvatar) events.add(GroupChat.Event.of("groupavatar"));
+        if (clearAvatar) events.add(GroupChat.Event.of("groupavatar_clear"));
+        if (withBackground) events.add(GroupChat.Event.of("groupbg"));
+        if (clearBackground) events.add(GroupChat.Event.of("groupbg_clear"));
         new Thread(() -> GroupChat.sendAppearance(GroupInfoActivity.this, db, a, g,
-                withAvatar, withBackground, clearAvatar, clearBackground)).start();
+                withAvatar, withBackground, clearAvatar, clearBackground, events)).start();
     }
 
     private String myEmail() {
@@ -288,7 +293,7 @@ public class GroupInfoActivity extends Activity {
         if (me.length() == 0) return;
         Avatars.remove(this, GroupChat.memberAvatarKey(group.groupId, me));
         reload();
-        sendProfile(true);
+        sendProfile(true, GroupChat.Event.of("selfavatar_clear"));
         Toast.makeText(this, L.t("Аватарка убрана"), Toast.LENGTH_SHORT).show();
     }
 
@@ -302,18 +307,21 @@ public class GroupInfoActivity extends Activity {
         if (name.length() > 40) name = name.substring(0, 40);
         String me = myEmail();
         if (me.length() == 0) return;
+        String oldName = GroupChat.selfName(db, group, db.account(group.accountId));
         db.setGroupMemberName(threadKey, me, name);
         reload();
-        sendProfile(false);
+        sendProfile(false, GroupChat.Event.selfName(oldName, name));
         Toast.makeText(this, L.t("Имя обновлено"), Toast.LENGTH_SHORT).show();
     }
 
-    private void sendProfile(final boolean clearAvatar) {
+    private void sendProfile(final boolean clearAvatar, GroupChat.Event event) {
         final MailGroup g = db.group(threadKey);
         final Account a = g == null ? null : db.account(g.accountId);
         if (g == null || a == null) return;
+        List<GroupChat.Event> events = new ArrayList<GroupChat.Event>();
+        if (event != null) events.add(event);
         new Thread(() -> GroupChat.sendMyProfile(GroupInfoActivity.this, db, a, g,
-                clearAvatar)).start();
+                clearAvatar, events)).start();
     }
 
     private void confirmLeave() {

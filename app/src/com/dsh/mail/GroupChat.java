@@ -24,6 +24,10 @@ public final class GroupChat {
     public static final String INVITE_PREFIX = "@@DEVMAIL_GROUP_INVITE@@";
     public static final String MESSAGE_PREFIX = "@@DEVMAIL_GROUP@@";
     public static final String REACTION_PREFIX = "@@DEVMAIL_REACTION@@";
+    /** Служебная строка-событие, которая хранится только локально и не уходит на сервер. */
+    public static final String EVENT_PREFIX = "@@DEVMAIL_GROUP_EVENT@@";
+    /** Личный протокол быстрого сопряжения (внутри письма, зашифрованного транспортным ключом). */
+    public static final String PAIR_PREFIX = "@@DEVMAIL_PAIR@@";
     /** Умеренное сжатие фона группы: 1080 по длинной стороне и JPEG 82. */
     public static final int BG_MAX_SIDE = 1080;
     public static final int BG_JPEG_QUALITY = 82;
@@ -410,7 +414,7 @@ public final class GroupChat {
                                      String text, String reactionTarget, String emoji,
                                      String quoteAuthor, String quoteText) {
         return envelopeBody(ctx, db, g, self, text, reactionTarget, emoji,
-                quoteAuthor, quoteText, false, false, false, false, false, null);
+                quoteAuthor, quoteText, false, false, false, false, false, null, null);
     }
 
     /** Служебное письмо с текущим оформлением (аватарка и/или фон). */
@@ -425,9 +429,18 @@ public final class GroupChat {
                                    boolean withAvatar, boolean withBackground,
                                    boolean clearAvatar, boolean clearBackground,
                                    boolean clearSenderAvatar) {
+        return stateBody(ctx, db, g, self, withAvatar, withBackground, clearAvatar,
+                clearBackground, clearSenderAvatar, null);
+    }
+
+    /** То же, плюс события группы, которые увидят все участники. */
+    public static String stateBody(Context ctx, Db db, MailGroup g, Account self,
+                                   boolean withAvatar, boolean withBackground,
+                                   boolean clearAvatar, boolean clearBackground,
+                                   boolean clearSenderAvatar, List<Event> events) {
         return envelopeBody(ctx, db, g, self, "", null, null, "", "",
                 withAvatar, withBackground, clearAvatar, clearBackground,
-                clearSenderAvatar, null);
+                clearSenderAvatar, null, events);
     }
 
     private static String envelopeBody(Context ctx, Db db, MailGroup g, Account self,
@@ -435,7 +448,8 @@ public final class GroupChat {
                                        String quoteAuthor, String quoteText,
                                        boolean withAvatar, boolean withBackground,
                                        boolean clearAvatar, boolean clearBackground,
-                                       boolean clearSenderAvatar, String leaveEmail) {
+                                       boolean clearSenderAvatar, String leaveEmail,
+                                       List<Event> events) {
         if (g == null) return "";
         try {
             JSONObject o = new JSONObject();
@@ -463,6 +477,7 @@ public final class GroupChat {
                 // и больше не отправлять ему групповые письма.
                 o.put("lv", leaveEmail.trim());
             }
+            if (events != null && !events.isEmpty()) o.put("evs", eventJson(events));
             if (ctx != null && !clearSenderAvatar && me.length() > 0) {
                 File sa = Avatars.file(ctx, memberAvatarKey(g.groupId, me));
                 String sav = imageBase64(sa, 512 * 1024);
@@ -537,9 +552,131 @@ public final class GroupChat {
         return body != null && body.startsWith(REACTION_PREFIX);
     }
 
+    public static boolean isPair(String body) {
+        return body != null && body.startsWith(PAIR_PREFIX);
+    }
+
     /** Любой внутренний служебный префикс — такое письмо нельзя показывать текстом. */
     public static boolean isProtocolBody(String body) {
-        return isGroupMessage(body) || isInvite(body) || isDirectReaction(body);
+        return isGroupMessage(body) || isInvite(body) || isDirectReaction(body)
+                || isPair(body);
+    }
+
+    private static JSONArray eventJson(List<Event> events) {
+        JSONArray out = new JSONArray();
+        if (events == null) return out;
+        for (Event e : events) {
+            if (e == null || e.code == null || e.code.trim().length() == 0) continue;
+            try {
+                JSONObject o = new JSONObject();
+                o.put("i", e.id == null || e.id.length() == 0
+                        ? java.util.UUID.randomUUID().toString().replace("-", "") : e.id);
+                o.put("c", e.code.trim());
+                o.put("n", e.name == null ? "" : e.name.trim());
+                if (e.oldName != null && e.oldName.trim().length() > 0) {
+                    o.put("p", e.oldName.trim());
+                }
+                if (e.members != null && !e.members.isEmpty()) o.put("l", memberJson(e.members));
+                out.put(o);
+            } catch (Exception ignored) {
+            }
+        }
+        return out;
+    }
+
+    private static List<Event> parseEvents(JSONArray a) {
+        List<Event> out = new ArrayList<Event>();
+        if (a == null) return out;
+        for (int i = 0; i < a.length(); i++) {
+            JSONObject o = a.optJSONObject(i);
+            if (o == null) continue;
+            Event e = new Event();
+            e.id = o.optString("i", "");
+            e.code = o.optString("c", "");
+            e.name = o.optString("n", "");
+            e.oldName = o.optString("p", "");
+            e.members = parseMembers(o.optJSONArray("l"));
+            if (e.code.length() > 0) out.add(e);
+        }
+        return out;
+    }
+
+    /** Человекочитаемый текст события на языке получателя. */
+    public static String eventText(Event e, String actor, String targets) {
+        if (e == null) return "";
+        String a = actor == null ? "" : actor.trim();
+        if (a.length() == 0) a = L.t("Участник");
+        String t = targets == null ? "" : targets.trim();
+        String code = e.code == null ? "" : e.code;
+        if ("rename".equals(code)) {
+            return String.format(L.t("Название группы изменено на «%s» (%s)"),
+                    e.name == null ? "" : e.name.trim(), a);
+        }
+        if ("selfname".equals(code)) {
+            String who = e.oldName == null ? "" : e.oldName.trim();
+            if (who.length() == 0) who = a;
+            return String.format(L.t("Участник %s теперь называется «%s»"),
+                    who, e.name == null ? "" : e.name.trim());
+        }
+        if ("selfavatar".equals(code)) {
+            return String.format(L.t("Аватарка участника %s обновлена"), a);
+        }
+        if ("selfavatar_clear".equals(code)) {
+            return String.format(L.t("Участник %s убрал аватарку"), a);
+        }
+        if ("groupavatar".equals(code)) {
+            return String.format(L.t("Аватарка группы обновлена (%s)"), a);
+        }
+        if ("groupavatar_clear".equals(code)) {
+            return String.format(L.t("Аватарка группы убрана (%s)"), a);
+        }
+        if ("groupbg".equals(code)) {
+            return String.format(L.t("Фон группы изменён (%s)"), a);
+        }
+        if ("groupbg_clear".equals(code)) {
+            return String.format(L.t("Фон группы убран (%s)"), a);
+        }
+        if ("add".equals(code)) {
+            return t.length() == 0
+                    ? String.format(L.t("Участник %s добавил нового участника"), a)
+                    : String.format(L.t("Участник %s добавил: %s"), a, t);
+        }
+        if ("leave".equals(code)) {
+            return String.format(L.t("Участник %s вышел из группы"), a);
+        }
+        return "";
+    }
+
+    /** Вставляет события в локальный чат отправителя (он тоже должен их видеть). */
+    public static void addLocalEvents(Db db, MailGroup g, Account self, List<Event> events) {
+        if (db == null || g == null || events == null || events.isEmpty()) return;
+        String email = self == null || self.email == null ? "" : self.email.trim();
+        String actor = selfName(db, g, self);
+        for (Event e : events) {
+            String text = eventText(e, actor, e.target());
+            if (text.length() == 0) continue;
+            String id = e.id == null || e.id.length() == 0
+                    ? java.util.UUID.randomUUID().toString().replace("-", "") : e.id;
+            db.addLocalEvent(g.accountId, g.threadKey, text, email, actor, true,
+                    "ev:" + id);
+        }
+    }
+
+    /** Вставляет события, пришедшие от другого участника. */
+    public static void addRemoteEvents(Db db, long accountId, String threadKey,
+                                       GroupMessage gm) {
+        if (db == null || gm == null || gm.events == null || gm.events.isEmpty()) return;
+        String email = gm.sender == null ? "" : gm.sender.trim();
+        String actor = gm.senderName == null ? "" : gm.senderName.trim();
+        if (actor.length() == 0) actor = email;
+        for (Event e : gm.events) {
+            String text = eventText(e, actor, e.target());
+            if (text.length() == 0) continue;
+            String id = e.id == null || e.id.length() == 0
+                    ? java.util.UUID.randomUUID().toString().replace("-", "") : e.id;
+            db.addLocalEvent(accountId, threadKey, text, email, actor, false,
+                    "ev:" + id);
+        }
     }
 
     public static Invite parseInvite(String body) {
@@ -590,6 +727,7 @@ public final class GroupChat {
             m.senderAvatar = o.optString("sa", "");
             m.clearSenderAvatar = o.optBoolean("sac", false);
             m.leaveEmail = o.optString("lv", "");
+            m.events = parseEvents(o.optJSONArray("evs"));
             if (m.groupId.length() == 0) return null;
             return m;
         } catch (Exception e) {
@@ -674,12 +812,26 @@ public final class GroupChat {
                                          boolean withAvatar, boolean withBackground,
                                          boolean clearAvatar, boolean clearBackground,
                                          boolean clearSenderAvatar) {
+        return sendMembership(ctx, db, a, g, withAvatar, withBackground, clearAvatar,
+                clearBackground, clearSenderAvatar, null);
+    }
+
+    /**
+     * То же, плюс список событий. Получатели покажут их как системные строки
+     * в чате; отправитель увидит их локально.
+     */
+    public static boolean sendMembership(Context ctx, Db db, Account a, MailGroup g,
+                                         boolean withAvatar, boolean withBackground,
+                                         boolean clearAvatar, boolean clearBackground,
+                                         boolean clearSenderAvatar, List<Event> events) {
         if (ctx == null || db == null || a == null || g == null) return false;
+        // Локальные события видны сразу, даже если писем пока некому слать.
+        addLocalEvents(db, g, a, events);
         sendInvites(ctx, db, a, g, false);
         String to = join(recipients(db, a, g));
         if (to.length() == 0) return false;
         String body = stateBody(ctx, db, g, a, withAvatar, withBackground,
-                clearAvatar, clearBackground, clearSenderAvatar);
+                clearAvatar, clearBackground, clearSenderAvatar, events);
         if (body.length() == 0) return false;
         try {
             MailService.sendGroup(ctx, db, a, to, g.name, body, null, 1,
@@ -694,7 +846,13 @@ public final class GroupChat {
     /** Отправляет всем участникам своё групповое имя и аватарку. */
     public static boolean sendMyProfile(Context ctx, Db db, Account a, MailGroup g,
                                         boolean clearAvatar) {
-        return sendMembership(ctx, db, a, g, false, false, false, false, clearAvatar);
+        return sendMyProfile(ctx, db, a, g, clearAvatar, null);
+    }
+
+    public static boolean sendMyProfile(Context ctx, Db db, Account a, MailGroup g,
+                                        boolean clearAvatar, List<Event> events) {
+        return sendMembership(ctx, db, a, g, false, false, false, false,
+                clearAvatar, events);
     }
 
     /** Уведомляет участников о выходе и сообщает, чей адрес нужно убрать. */
@@ -704,8 +862,10 @@ public final class GroupChat {
         if (to.length() == 0) return true;
         String me = a.email == null ? "" : a.email.trim();
         if (me.length() == 0) return false;
+        List<Event> events = new ArrayList<Event>();
+        events.add(Event.of("leave"));
         String body = envelopeBody(ctx, db, g, a, "", null, null, "", "",
-                false, false, false, false, false, me);
+                false, false, false, false, false, me, events);
         if (body.length() == 0) return false;
         try {
             MailService.sendGroup(ctx, db, a, to, g.name, body, null, 1,
@@ -721,8 +881,77 @@ public final class GroupChat {
     public static boolean sendAppearance(Context ctx, Db db, Account a, MailGroup g,
                                          boolean withAvatar, boolean withBackground,
                                          boolean clearAvatar, boolean clearBackground) {
+        return sendAppearance(ctx, db, a, g, withAvatar, withBackground,
+                clearAvatar, clearBackground, null);
+    }
+
+    public static boolean sendAppearance(Context ctx, Db db, Account a, MailGroup g,
+                                         boolean withAvatar, boolean withBackground,
+                                         boolean clearAvatar, boolean clearBackground,
+                                         List<Event> events) {
         return sendMembership(ctx, db, a, g, withAvatar, withBackground,
-                clearAvatar, clearBackground);
+                clearAvatar, clearBackground, false, events);
+    }
+
+    /** Событие группы для показа участникам: кто, что и когда изменил. */
+    public static class Event {
+        public String id = "";
+        public String code = "";
+        public String name = "";
+        public String oldName = "";
+        public List<MailGroup.Member> members = new ArrayList<MailGroup.Member>();
+
+        public static Event rename(String title) {
+            Event e = new Event();
+            e.id = java.util.UUID.randomUUID().toString().replace("-", "");
+            e.code = "rename";
+            e.name = title == null ? "" : title.trim();
+            return e;
+        }
+
+        public static Event selfName(String name) {
+            return selfName("", name);
+        }
+
+        public static Event selfName(String oldName, String name) {
+            Event e = new Event();
+            e.id = java.util.UUID.randomUUID().toString().replace("-", "");
+            e.code = "selfname";
+            e.oldName = oldName == null ? "" : oldName.trim();
+            e.name = name == null ? "" : name.trim();
+            return e;
+        }
+
+        public static Event of(String code) {
+            Event e = new Event();
+            e.id = java.util.UUID.randomUUID().toString().replace("-", "");
+            e.code = code == null ? "" : code;
+            return e;
+        }
+
+        public static Event add(List<MailGroup.Member> added) {
+            Event e = of("add");
+            if (added != null) {
+                for (MailGroup.Member m : added) {
+                    if (m != null && m.email != null && m.email.trim().length() > 0) {
+                        e.members.add(new MailGroup.Member(m.email.trim(),
+                                m.name == null ? "" : m.name.trim(), m.invited));
+                    }
+                }
+            }
+            return e;
+        }
+
+        public String target() {
+            StringBuilder sb = new StringBuilder();
+            for (MailGroup.Member m : members) {
+                if (m == null || m.email == null || m.email.trim().length() == 0) continue;
+                if (sb.length() > 0) sb.append(", ");
+                String n = m.name == null ? "" : m.name.trim();
+                sb.append(n.length() > 0 ? n : m.email.trim());
+            }
+            return sb.toString();
+        }
     }
 
     public static class Invite {
@@ -760,6 +989,7 @@ public final class GroupChat {
         public boolean clearBackground;
         public boolean clearSenderAvatar;
         public String leaveEmail = "";
+        public List<Event> events = new ArrayList<Event>();
     }
 
     public static class DirectReaction {

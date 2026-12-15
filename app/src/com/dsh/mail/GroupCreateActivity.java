@@ -217,17 +217,21 @@ public class GroupCreateActivity extends Activity {
                 Toast.makeText(this, L.t("Выберите хотя бы один диалог"), Toast.LENGTH_SHORT).show();
                 return;
             }
+            List<MailGroup.Member> added = new ArrayList<MailGroup.Member>();
             if (!sel.isEmpty()) {
-                List<MailGroup.Member> add = new ArrayList<MailGroup.Member>();
                 for (ChatItem it : sel) {
-                    add.add(new MailGroup.Member(it.email, it.name, false));
+                    added.add(new MailGroup.Member(it.email, it.name, false));
                 }
-                db.addGroupMembersExplicit(group.threadKey, add);
+                db.addGroupMembersExplicit(group.threadKey, added);
             }
             if (nameChanged) db.renameGroup(group.threadKey, newName);
             final Account a = db.account(group.accountId);
             final MailGroup g = db.group(group.threadKey);
-            new Thread(() -> GroupChat.sendMembership(GroupCreateActivity.this, db, a, g)).start();
+            List<GroupChat.Event> events = new ArrayList<GroupChat.Event>();
+            if (!added.isEmpty()) events.add(GroupChat.Event.add(added));
+            if (nameChanged) events.add(GroupChat.Event.rename(newName));
+            new Thread(() -> GroupChat.sendMembership(GroupCreateActivity.this, db, a, g,
+                    false, false, false, false, false, events)).start();
             Toast.makeText(this, L.t("Изменения сохранены"), Toast.LENGTH_SHORT).show();
             finish();
             return;

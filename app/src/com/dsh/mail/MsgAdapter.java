@@ -39,6 +39,7 @@ public class MsgAdapter extends BaseAdapter {
     private static final int T_IN = 1;
     private static final int T_OUT = 2;
     private static final int T_NEW = 3;
+    private static final int T_SYSTEM = 4;
 
     private static class Row {
         int type;
@@ -511,7 +512,12 @@ public class MsgAdapter extends BaseAdapter {
                 marked = true;
             }
             Row r = new Row();
-            r.type = m.outgoing ? T_OUT : T_IN;
+            if (m.body != null && m.body.startsWith(GroupChat.EVENT_PREFIX)) {
+                r.type = T_SYSTEM;
+                r.label = m.body.substring(GroupChat.EVENT_PREFIX.length());
+            } else {
+                r.type = m.outgoing ? T_OUT : T_IN;
+            }
             r.msg = m;
             r.date = m.date;
             rows.add(r);
@@ -524,9 +530,13 @@ public class MsgAdapter extends BaseAdapter {
         StringBuilder sb = new StringBuilder();
         for (Row r : rows) {
             if (r.msg == null) continue;
+            String text = r.msg.body == null ? "" : r.msg.body;
+            if (text.startsWith(GroupChat.EVENT_PREFIX)) {
+                text = text.substring(GroupChat.EVENT_PREFIX.length());
+            }
             sb.append(Ui.timeShort(r.msg.date)).append(' ')
                     .append(Ui.dayLabel(r.msg.date)).append('\n')
-                    .append(r.msg.body == null ? "" : r.msg.body).append("\n\n");
+                    .append(text).append("\n\n");
         }
         return sb.toString().trim();
     }
@@ -638,7 +648,7 @@ public class MsgAdapter extends BaseAdapter {
 
     @Override
     public int getViewTypeCount() {
-        return 4;
+        return 5;
     }
 
     @Override
@@ -648,7 +658,8 @@ public class MsgAdapter extends BaseAdapter {
 
     @Override
     public boolean isEnabled(int position) {
-        return rows.get(position).type != T_DATE;
+        int t = rows.get(position).type;
+        return t != T_DATE && t != T_SYSTEM;
     }
 
     private boolean sameSide(int position, boolean out) {
@@ -708,6 +719,14 @@ public class MsgAdapter extends BaseAdapter {
                 v = LayoutInflater.from(ctx).inflate(R.layout.item_date, parent, false);
             }
             ((TextView) v.findViewById(R.id.chip)).setText(r.label);
+            return v;
+        }
+        if (r.type == T_SYSTEM) {
+            View v = convert;
+            if (v == null) {
+                v = LayoutInflater.from(ctx).inflate(R.layout.item_system_event, parent, false);
+            }
+            ((TextView) v.findViewById(R.id.eventChip)).setText(r.label);
             return v;
         }
         boolean out = r.type == T_OUT;

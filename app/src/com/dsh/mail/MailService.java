@@ -767,6 +767,30 @@ public final class MailService {
             }
         }
 
+        // Быстрое сопряжение: письмо зашифровано транспортным ключом из
+        // короткой ссылки. Внутри — постоянный ключ нового диалога. Принимаем
+        // его один раз, создаём чат и больше не показываем служебный JSON.
+        if (chatKey == null && !outgoing && knownPeer && groupHeader.length() == 0
+                && E2E.looksEncrypted(body) && !db.isBlocked(msgThread)) {
+            QuickPair.Request qp = QuickPair.match(db, a.id, body);
+            if (qp != null) {
+                db.setChatKey(msgThread, qp.key, true);
+                db.setChatMarkers(msgThread, qp.mb, qp.me);
+                db.setMask(msgThread, 0, null);
+                db.setAccepted(msgThread, true);
+                db.retryDecrypt(msgThread, qp.key);
+                if (qp.name != null && qp.name.trim().length() > 0) {
+                    peerName = qp.name.trim();
+                }
+                db.addLocalEvent(a.id, msgThread,
+                        L.t("Диалог создан по ссылке быстрого сопряжения."),
+                        peerEmail, peerName, false, "pair:" + qp.key);
+                if (AttachStore.cleanupEncrypted(ctx)) cleanupMail[0] = true;
+                if (raw != null) raw.delete();
+                return true;
+            }
+        }
+
         // Зашифрованное письмо: расшифровываем общим ключом чата. Если ключа ещё
         // нет (не обменялись), сырой блок сохраняем — после обмена ключом
         // письмо расшифруется само (Db.retryDecrypt).
@@ -905,13 +929,24 @@ public final class MailService {
                 // Личное имя и аватарка автора — из группового конверта.
                 GroupChat.applyMemberProfile(ctx, db, gt, gm.sender, gm.senderName,
                         gm.senderAvatar, gm.clearSenderAvatar);
+                boolean senderWasMember = gm.sender.length() > 0
+                        && db.isGroupMember(gt, gm.sender);
                 if (gm.leaveEmail.length() > 0 && gm.sender.length() > 0
                         && gm.leaveEmail.equalsIgnoreCase(gm.sender)) {
                     db.removeGroupMember(gt, gm.leaveEmail);
                 }
+                // События группы видны, даже если это было сообщение о выходе.
+                // Сторонний отправитель, который никогда не был в группе,
+                // не может добавлять сюда уведомления.
+                boolean senderMember = gm.sender.length() > 0
+                        && db.isGroupMember(gt, gm.sender);
+                if (!senderMember && !senderWasMember
+                        && !gm.sender.equalsIgnoreCase(a.email)) {
+                    return true;
+                }
+                GroupChat.addRemoteEvents(db, a.id, gt, gm);
                 // Вышедший участник больше не должен присылать в группу.
-                if (gm.sender.length() > 0 && !gm.sender.equalsIgnoreCase(a.email)
-                        && !db.isGroupMember(gt, gm.sender)) {
+                if (!senderMember && !gm.sender.equalsIgnoreCase(a.email)) {
                     return true;
                 }
                 if (gm.sender.length() > 0) peerEmail = gm.sender;
@@ -1556,7 +1591,7 @@ public final class MailService {
     public static String send(Context ctx, Db db, Account a, String to, String subject, String body,
                               List<File> attach, String quoteAuthor, String quoteText, long localId) throws Exception {
         return sendInternal(ctx, db, a, to, subject, body, attach, quoteAuthor, quoteText,
-                localId, null, null);
+                localId, null, null, null, null, null);
     }
 
     /**
@@ -1577,13 +1612,26 @@ public final class MailService {
         if (!db.encEnabled(cryptThread)) db.setEncEnabled(cryptThread, true);
         String groupThread = cryptThread;
         return sendInternal(ctx, db, a, to, subject, body, attach, "", "", localId,
-                groupThread, groupId);
+                groupThread, groupId, null, null, null);
+    }
+
+    /**
+     * Служебное письмо, зашифрованное явно переданным ключом. Нужно для
+     * быстрого сопряжения: у получателя ещё нет постоянного ключа, но есть
+     * транспортный ключ из ссылки. Локальная копия не создаётся.
+     */
+    public static String sendWithKey(Context ctx, Db db, Account a, String to, String body,
+                                     String key, String mb, String me) throws Exception {
+        if (key == null || !E2E.validKey(key)) throw new Exception(L.t("Нет ключа"));
+        return sendInternal(ctx, db, a, to, "", body, null, "", "", 1, null, null,
+                key, mb, me);
     }
 
     private static String sendInternal(Context ctx, Db db, Account a, String to, String subject,
                                        String body, List<File> attach, String quoteAuthor,
                                        String quoteText, long localId, String cryptThread,
-                                       String groupId) throws Exception {
+                                       String groupId, String overrideKey, String overrideMb,
+                                       String overrideMe) throws Exception {
         List<File> files = attach == null ? new ArrayList<File>() : attach;
         if (a.smtpHost == null || a.smtpHost.trim().isEmpty()) throw new Exception(L.t("не задан SMTP-сервер"));
         String text = body == null ? "" : body;
@@ -1609,7 +1657,7 @@ public final class MailService {
         if (ltKey >= 0 && gtKey > ltKey) peerForKey = peerForKey.substring(ltKey + 1, gtKey).trim();
         String threadForKey = cryptThread != null ? cryptThread
                 : a.id + "|" + peerForKey.toLowerCase(java.util.Locale.ROOT);
-        String cryptKey = db.chatKey(threadForKey);
+        String cryptKey = overrideKey != null ? overrideKey : db.chatKey(threadForKey);
         boolean enc = false;
         boolean htmlWire = false;
         String wire = full;
@@ -1617,7 +1665,7 @@ public final class MailService {
         List<File> tmpContainers = new ArrayList<File>();
         int usedMask = 0;
         String usedMaskSeed = "";
-        if (cryptKey != null && db.encEnabled(threadForKey)) {
+        if (cryptKey != null && (overrideKey != null || db.encEnabled(threadForKey))) {
             long totalRaw = 0;
             for (File f : files) {
                 if (f != null && f.exists()) totalRaw += f.length();
@@ -1639,8 +1687,8 @@ public final class MailService {
                     tmpContainers.add(box);
                 }
             }
-            int maskId = db.maskDict(threadForKey);
-            String maskSeed = db.maskSeed(threadForKey);
+            int maskId = overrideKey == null ? db.maskDict(threadForKey) : 0;
+            String maskSeed = overrideKey == null ? db.maskSeed(threadForKey) : null;
             String masked = null;
             if (maskId == Mask.HTML) {
                 masked = Mask.encodeHtml(cryptKey, full);
@@ -1662,8 +1710,16 @@ public final class MailService {
                 usedMask = maskId;
                 usedMaskSeed = maskSeed == null ? "" : maskSeed;
             } else {
-                String[] mk = db.chatMarkers(threadForKey);
-                if (mk == null) mk = db.ensureMarkers(threadForKey);
+                String[] mk = null;
+                if (overrideKey != null) {
+                    if (overrideMb != null && overrideMe != null
+                            && E2E.isValidMarkers(overrideMb, overrideMe)) {
+                        mk = new String[]{overrideMb, overrideMe};
+                    }
+                } else {
+                    mk = db.chatMarkers(threadForKey);
+                    if (mk == null) mk = db.ensureMarkers(threadForKey);
+                }
                 String block = mk == null ? E2E.encryptBlock(cryptKey, full)
                         : E2E.encryptBlock(cryptKey, full, mk[0], mk[1]);
                 if (block == null) throw new Exception(L.t("Не удалось зашифровать письмо"));

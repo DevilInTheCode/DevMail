@@ -703,6 +703,36 @@ public final class L {
         DICT.put("Не удалось сохранить фото", "Could not save photo");
         DICT.put("Не удалось сохранить фон", "Could not save background");
         DICT.put("Изменения сохранены", "Changes saved");
+        DICT.put("Создать зашифрованный диалог", "New encrypted chat");
+        DICT.put("Поделитесь своей ссылкой или QR-кодом. Собеседник откроет её в DevMail — и вы получите зашифрованный диалог без ручной передачи ключа.",
+                "Share your link or QR code. The other person opens it in DevMail and you get an encrypted chat without exchanging a key by hand.");
+        DICT.put("Если такой же ссылкой поделились с вами, вставьте её из буфера обмена или отсканируйте QR-код собеседника.",
+                "If someone shared a link like this with you, paste it from the clipboard or scan their QR code.");
+        DICT.put("Отсканировать QR-код", "Scan QR code");
+        DICT.put("Вставить ссылку из буфера", "Paste link from clipboard");
+        DICT.put("Отправляем запрос на сопряжение…", "Sending pairing request…");
+        DICT.put("Такой диалог уже есть", "This chat already exists");
+        DICT.put("Запрос отправлен. Диалог готов.", "Request sent. Your chat is ready.");
+        DICT.put("Диалог уже существует", "The chat already exists");
+        DICT.put("Диалог создан по ссылке быстрого сопряжения.", "Chat created from a quick pairing link.");
+        DICT.put("Диалог создан по ссылке быстрого сопряжения. Ключ шифрования отправлен собеседнику.",
+                "Chat created from a quick pairing link. The encryption key has been sent.");
+        DICT.put("Не удалось создать диалог", "Could not create the chat");
+        DICT.put("Не удалось отправить запрос на сопряжение", "Could not send the pairing request");
+        DICT.put("Контакт заблокирован", "This contact is blocked");
+        DICT.put("Это ваша собственная ссылка", "This is your own link");
+        DICT.put("Участник", "Participant");
+        DICT.put("Название группы изменено на «%s» (%s)", "Group name changed to \"%s\" (%s)");
+        DICT.put("Участник %s теперь называется «%s»", "%s is now called \"%s\"");
+        DICT.put("Аватарка участника %s обновлена", "%s updated their photo");
+        DICT.put("Участник %s убрал аватарку", "%s removed their photo");
+        DICT.put("Аватарка группы обновлена (%s)", "Group photo updated (%s)");
+        DICT.put("Аватарка группы убрана (%s)", "Group photo removed (%s)");
+        DICT.put("Фон группы изменён (%s)", "Group background changed (%s)");
+        DICT.put("Фон группы убран (%s)", "Group background removed (%s)");
+        DICT.put("Участник %s добавил нового участника", "%s added a new participant");
+        DICT.put("Участник %s добавил: %s", "%s added: %s");
+        DICT.put("Участник %s вышел из группы", "%s left the group");
     }
 
     public static void init(Context c) {

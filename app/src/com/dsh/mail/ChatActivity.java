@@ -1005,8 +1005,11 @@ public class ChatActivity extends Activity {
                         MailGroup g = db.group(threadKey);
                         if (g != null) {
                             Account a = db.account(g.accountId);
+                            List<GroupChat.Event> events = new ArrayList<GroupChat.Event>();
+                            events.add(GroupChat.Event.rename(title));
                             new Thread(() -> GroupChat.sendMembership(
-                                    ChatActivity.this, db, a, g)).start();
+                                    ChatActivity.this, db, a, g,
+                                    false, false, false, false, false, events)).start();
                         }
                         applyPeerName();
                     } else {
@@ -1082,8 +1085,10 @@ public class ChatActivity extends Activity {
             final MailGroup g = db.group(threadKey);
             final Account a = db.account(accountId);
             if (g != null && a != null) {
+                List<GroupChat.Event> events = new ArrayList<GroupChat.Event>();
+                events.add(GroupChat.Event.of("groupbg_clear"));
                 new Thread(() -> GroupChat.sendAppearance(ChatActivity.this, db, a, g,
-                        false, false, false, true)).start();
+                        false, false, false, true, events)).start();
             }
         }
     }
@@ -2802,8 +2807,10 @@ public class ChatActivity extends Activity {
                     final MailGroup g = db.group(threadKey);
                     final Account a = db.account(accountId);
                     if (g != null && a != null) {
+                        List<GroupChat.Event> events = new ArrayList<GroupChat.Event>();
+                        events.add(GroupChat.Event.of("groupbg"));
                         new Thread(() -> GroupChat.sendAppearance(ChatActivity.this, db, a, g,
-                                false, true, false, false)).start();
+                                false, true, false, false, events)).start();
                     }
                 }
             }

@@ -27,7 +27,7 @@ import java.util.regex.Pattern;
 final class InviteLinks {
 
     private static final Pattern LINK = Pattern.compile(
-            "(?i)((?:devmail|qmail):(?://)?invite\\?[^\\s<>\"']+|https?://[^\\s<>\"']+)");
+            "(?i)((?:devmail|qmail):(?://)?(?:invite|q|quick)\\?[^\\s<>\"']+|https?://[^\\s<>\"']+)");
 
     private InviteLinks() {
     }

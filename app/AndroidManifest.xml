@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.dsh.mail"
-    android:versionCode="88"
-    android:versionName="7.1">
+    android:versionCode="89"
+    android:versionName="7.2">
 
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35" />
 
@@ -55,6 +55,7 @@
 
         <activity android:name=".ViewerActivity" android:exported="false" />
         <activity android:name=".QrActivity" android:exported="false" />
+        <activity android:name=".QuickPairActivity" android:exported="false" />
         <activity android:name=".ScanActivity" android:exported="false"
             android:theme="@style/Theme.DevMail.Night" />
         <activity android:name=".InviteActivity" android:exported="true"
@@ -64,6 +65,15 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="devmail" android:host="invite" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="devmail" android:host="q" />
+                <data android:scheme="devmail" android:host="quick" />
+                <data android:scheme="qmail" android:host="q" />
+                <data android:scheme="qmail" android:host="quick" />
             </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />

@@ -7,7 +7,6 @@ import android.os.Bundle;
 import android.widget.Toast;
 
 import java.util.List;
-import java.util.Locale;
 
 /**
  * Открытие ссылки-приглашения devmail://invite?email=...&key=...
@@ -35,7 +34,6 @@ public class InviteActivity extends Activity {
             return;
         }
         final String email = inv[0];
-        final String key = inv[1];
 
         Db db = new Db(this);
         List<Account> accounts = db.accounts();
@@ -47,29 +45,29 @@ public class InviteActivity extends Activity {
         long accountId = getSharedPreferences("ui", MODE_PRIVATE).getLong("acct", -1);
         Account acc = db.account(accountId);
         if (acc == null) acc = accounts.get(0);
-        String peer = email.trim().toLowerCase(Locale.ROOT);
-        String threadKey = acc.id + "|" + peer;
-        db.setChatKey(threadKey, key, true);
-        if (inv[2] != null && inv[3] != null) {
-            db.setChatMarkers(threadKey, inv[2], inv[3]);
-        }
-        int mask = 0;
-        try {
-            mask = Integer.parseInt(inv[4]);
-        } catch (Exception ignored) {
-        }
-        db.setMask(threadKey, mask, inv[5]);
-        AttachStore.repairNames(this, db, threadKey, key);
-        db.setAccepted(threadKey, true);
-        db.retryDecrypt(threadKey, key);
-
-        Toast.makeText(this, L.t("Ключ принят — диалог зашифрован"), Toast.LENGTH_LONG).show();
-        Intent chat = new Intent(this, ChatActivity.class);
-        chat.putExtra("thread", threadKey);
-        chat.putExtra("name", email);
-        chat.putExtra("email", email);
-        chat.putExtra("account", acc.id);
-        startActivity(chat);
-        finish();
+        final Account self = acc;
+        final String invite = raw;
+        new Thread(() -> {
+            final QuickPair.Result r = QuickPair.accept(getApplicationContext(), db, self, invite);
+            runOnUiThread(() -> {
+                if (!r.ok) {
+                    Toast.makeText(this, r.error.length() == 0
+                            ? L.t("Ссылка-приглашение не распознана") : r.error,
+                            Toast.LENGTH_LONG).show();
+                    finish();
+                    return;
+                }
+                Toast.makeText(this, r.existing
+                                ? L.t("Диалог уже существует") : L.t("Ключ принят — диалог зашифрован"),
+                        Toast.LENGTH_LONG).show();
+                Intent chat = new Intent(this, ChatActivity.class);
+                chat.putExtra("thread", r.threadKey);
+                chat.putExtra("name", email);
+                chat.putExtra("email", email);
+                chat.putExtra("account", self.id);
+                startActivity(chat);
+                finish();
+            });
+        }, "quick-pair").start();
     }
 }

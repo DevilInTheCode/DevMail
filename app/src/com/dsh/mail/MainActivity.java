@@ -254,10 +254,15 @@ public class MainActivity extends Activity {
                 startActivity(new Intent(this, AccountEditActivity.class));
                 return;
             }
-            final String[] items = {L.t("Создать чат"), L.t("Написать письмо")};
+            final String[] items = {L.t("Создать зашифрованный диалог"),
+                    L.t("Создать чат"), L.t("Написать письмо")};
             new AlertDialog.Builder(this)
                     .setItems(items, (d, w) -> {
                         if (w == 0) {
+                            Intent pair = new Intent(this, QuickPairActivity.class);
+                            if (selAccount != -1) pair.putExtra("account", selAccount);
+                            startActivity(pair);
+                        } else if (w == 1) {
                             Intent chat = new Intent(this, GroupCreateActivity.class);
                             if (selAccount != -1) chat.putExtra("account", selAccount);
                             startActivity(chat);

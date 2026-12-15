@@ -51,6 +51,8 @@ public final class E2E {
     public static final String END = "-----END DEVMAIL MESSAGE-----";
     public static final String SCHEME = "devmail";
     public static final String HOST = "invite";
+    /** Короткая ссылка быстрого сопряжения: devmail://q?e=...&k=... */
+    public static final String QUICK_HOST = "q";
 
     /** Длина случайной метки в символах base64url. */
     public static final int MARKER_LEN = 48;
@@ -80,6 +82,14 @@ public final class E2E {
             String s = base64(r);
             if (s.length() == MARKER_LEN) return s;
         }
+    }
+
+    public static boolean isValidMarkers(String mb, String me) {
+        if (mb == null || me == null) return false;
+        String a = mb.trim();
+        String b = me.trim();
+        return a.length() >= 12 && a.length() <= 64
+                && b.length() >= 12 && b.length() <= 64 && !a.equals(b);
     }
 
     /** Пара согласованных меток — начало и конец блока. */
@@ -350,6 +360,32 @@ public final class E2E {
     }
 
     /**
+     * Короткая ссылка быстрого сопряжения. Ключ в ней — только транспортный:
+     * получатель по нему присылает свой постоянный ключ диалога.
+     */
+    public static String quickInviteUri(String email, String key) {
+        return SCHEME + "://" + QUICK_HOST
+                + "?e=" + Uri.encode(email == null ? "" : email.trim())
+                + "&k=" + (key == null ? "" : key.trim());
+    }
+
+    /** Короткая ссылка быстрого сопряжения (хост q/quick). */
+    public static boolean isQuickInvite(String raw) {
+        if (raw == null) return false;
+        String s = raw.toLowerCase(java.util.Locale.ROOT);
+        int at = s.indexOf(SCHEME + "://");
+        if (at < 0) at = s.indexOf("qmail://");
+        if (at < 0) return false;
+        int begin = s.indexOf("://", at) + 3;
+        int q = s.indexOf('?', begin);
+        if (q < 0) q = s.indexOf('#', begin);
+        if (q < 0) return false;
+        String host = s.substring(begin, q);
+        return host.equals("q") || host.equals("quick") || host.endsWith("/q")
+                || host.endsWith("/quick");
+    }
+
+    /**
      * Разбирает ссылку-приглашение из любого текста (сообщение, буфер обмена,
      * результат сканирования QR). Возвращает {email, key, mb, me} или null;
      * mb/me равны null, если приглашение старое (без случайных меток).
@@ -366,23 +402,26 @@ public final class E2E {
         String query = s.substring(q + 1);
         int end = query.indexOf('\n');
         if (end >= 0) query = query.substring(0, end);
+        boolean quick = isQuickInvite(s);
         String email = null;
         String key = null;
         String mb = null;
         String me = null;
         String maskRaw = null;
         String seed = null;
+        String quickFlag = null;
         for (String part : query.split("&")) {
             int eq = part.indexOf('=');
             if (eq <= 0) continue;
             String n = part.substring(0, eq).trim();
             String v = Uri.decode(part.substring(eq + 1).trim());
-            if ("email".equals(n)) email = v == null ? null : v.trim();
-            else if ("key".equals(n)) key = v == null ? null : v.trim();
-            else if ("mb".equals(n)) mb = v == null ? null : v.trim();
-            else if ("me".equals(n)) me = v == null ? null : v.trim();
+            if ("email".equals(n) || "e".equals(n)) email = v == null ? null : v.trim();
+            else if ("key".equals(n) || "k".equals(n)) key = v == null ? null : v.trim();
+            else if ("mb".equals(n) || "b".equals(n)) mb = v == null ? null : v.trim();
+            else if ("me".equals(n) || "m".equals(n)) me = v == null ? null : v.trim();
             else if ("mask".equals(n)) maskRaw = v == null ? null : v.trim();
             else if ("seed".equals(n)) seed = v == null ? null : v.trim();
+            else if ("q".equals(n)) quickFlag = v == null ? null : v.trim();
         }
         if (email == null || email.indexOf('@') <= 0) return null;
         if (!validKey(key)) return null;
@@ -401,8 +440,9 @@ public final class E2E {
             mask = 0;
             seed = null;
         }
-        // {email, key, mb, me, mask, seed} — первые четыре поля те же, что раньше.
-        return new String[]{email, key, mb, me, String.valueOf(mask), seed};
+        // {email, key, mb, me, mask, seed, quick} — первые шесть полей те же.
+        return new String[]{email, key, mb, me, String.valueOf(mask), seed,
+                quick || "1".equals(quickFlag) ? "1" : "0"};
     }
 
     /** QR-код со ссылкой-приглашением (чёрное на белом, чтобы читалось любым сканером). */

@@ -15,7 +15,7 @@ import java.util.Map;
 public class Db extends SQLiteOpenHelper {
 
     private static final String NAME = "mail.db";
-    private static final int VERSION = 20;
+    private static final int VERSION = 21;
 
     private final Context appCtx;
 
@@ -61,6 +61,7 @@ public class Db extends SQLiteOpenHelper {
         d.execSQL("CREATE TABLE deleted_groups (thread_key TEXT PRIMARY KEY, ts INTEGER)");
         d.execSQL("CREATE TABLE reactions (thread_key TEXT, account_id INTEGER, target_msgid TEXT,"
                 + " reactor TEXT, emoji TEXT, ts INTEGER, PRIMARY KEY(thread_key, target_msgid, reactor))");
+        d.execSQL("CREATE TABLE quick_invites (account_id INTEGER PRIMARY KEY, key TEXT, created INTEGER)");
     }
 
     @Override
@@ -83,6 +84,13 @@ public class Db extends SQLiteOpenHelper {
                 d.execSQL("CREATE TABLE IF NOT EXISTS reactions (thread_key TEXT, account_id INTEGER,"
                         + " target_msgid TEXT, reactor TEXT, emoji TEXT, ts INTEGER,"
                         + " PRIMARY KEY(thread_key, target_msgid, reactor))");
+            } catch (Exception ignored) {
+            }
+        }
+        if (oldV < 21) {
+            try {
+                d.execSQL("CREATE TABLE IF NOT EXISTS quick_invites (account_id INTEGER PRIMARY KEY,"
+                        + " key TEXT, created INTEGER)");
             } catch (Exception ignored) {
             }
         }
@@ -586,6 +594,42 @@ public class Db extends SQLiteOpenHelper {
         if (m.encRaw != null && m.encRaw.length() > 0) v.put("enc_raw", m.encRaw);
         if (m.msgid != null && m.msgid.length() > 0) v.put("msgid", m.msgid);
         return getWritableDatabase().insertWithOnConflict("messages", null, v, SQLiteDatabase.CONFLICT_IGNORE);
+    }
+
+    /**
+     * Локальная системная запись в чате: смена имени/оформления группы,
+     * вход/выход участника, быстрое сопряжение. На сервер не уходит.
+     * msgid делает запись идемпотентной при повторной синхронизации.
+     */
+    public long addLocalEvent(long accountId, String threadKey, String text, String peerEmail,
+                              String peerName, boolean seen, String msgid) {
+        if (threadKey == null || threadKey.length() == 0) return -1;
+        try {
+            MailMessage m = new MailMessage();
+            m.accountId = accountId;
+            m.folder = "LOCAL";
+            m.uid = -(Math.abs(System.nanoTime()) + 1);
+            m.threadKey = threadKey;
+            m.peerName = peerName == null ? "" : peerName;
+            m.peerEmail = peerEmail == null ? "" : peerEmail;
+            m.subject = "";
+            m.date = System.currentTimeMillis();
+            m.body = GroupChat.EVENT_PREFIX + (text == null ? "" : text);
+            String snip = text == null ? "" : text.replace('\n', ' ').replace('\r', ' ')
+                    .replaceAll("\\s+", " ").trim();
+            if (snip.length() > 120) snip = snip.substring(0, 120) + "…";
+            m.snippet = snip;
+            m.seen = seen;
+            m.outgoing = false;
+            m.hasAttach = false;
+            m.state = 0;
+            m.html = "";
+            m.enc = false;
+            m.msgid = msgid == null ? "" : msgid;
+            return insertMessage(m);
+        } catch (Throwable t) {
+            return -1;
+        }
     }
 
     /**
@@ -2009,6 +2053,55 @@ public class Db extends SQLiteOpenHelper {
 
     public void setAccepted(String key, boolean on) {
         setFlag(key, "accepted", on);
+    }
+
+    /** Транспортный ключ короткой ссылки быстрого сопряжения для аккаунта. */
+    public String quickInviteKey(long accountId) {
+        Cursor c = getReadableDatabase().rawQuery(
+                "SELECT key FROM quick_invites WHERE account_id=?",
+                new String[]{String.valueOf(accountId)});
+        try {
+            if (c.moveToFirst()) {
+                String k = Crypto.decrypt(c.getString(0));
+                if (k != null && E2E.validKey(k)) return k;
+            }
+        } catch (Exception ignored) {
+        } finally {
+            c.close();
+        }
+        return null;
+    }
+
+    /** Запоминает транспортный ключ; ссылка остаётся рабочей после перезапуска. */
+    public void setQuickInviteKey(long accountId, String key) {
+        if (!E2E.validKey(key)) return;
+        ContentValues v = new ContentValues();
+        v.put("account_id", accountId);
+        v.put("key", Crypto.encrypt(key.trim()));
+        v.put("created", System.currentTimeMillis());
+        try {
+            getWritableDatabase().insertWithOnConflict("quick_invites", null, v,
+                    SQLiteDatabase.CONFLICT_REPLACE);
+        } catch (Exception ignored) {
+        }
+    }
+
+    /** Все транспортные ключи аккаунта (сейчас один, но список оставлен запасным). */
+    public List<String> quickInviteKeys(long accountId) {
+        List<String> out = new ArrayList<String>();
+        Cursor c = getReadableDatabase().rawQuery(
+                "SELECT key FROM quick_invites WHERE account_id=? ORDER BY created DESC",
+                new String[]{String.valueOf(accountId)});
+        try {
+            while (c.moveToNext()) {
+                String k = Crypto.decrypt(c.getString(0));
+                if (k != null && E2E.validKey(k)) out.add(k);
+            }
+        } catch (Exception ignored) {
+        } finally {
+            c.close();
+        }
+        return out;
     }
 
     /** Ключи заблокированных чатов: их не показываем в списке и не ищем по ним. */
