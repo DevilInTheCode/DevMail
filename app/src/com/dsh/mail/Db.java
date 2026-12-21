@@ -15,7 +15,7 @@ import java.util.Map;
 public class Db extends SQLiteOpenHelper {
 
     private static final String NAME = "mail.db";
-    private static final int VERSION = 21;
+    private static final int VERSION = 23;
 
     private final Context appCtx;
 
@@ -35,7 +35,8 @@ public class Db extends SQLiteOpenHelper {
                 + " subject TEXT, date INTEGER, snippet TEXT, body TEXT, seen INTEGER DEFAULT 0,"
                 + " outgoing INTEGER DEFAULT 0, raw_path TEXT, has_attach INTEGER DEFAULT 0, msgid TEXT,"
                 + " quote_author TEXT, quote_text TEXT, state INTEGER DEFAULT 0, html TEXT,"
-                + " enc INTEGER DEFAULT 0, enc_raw TEXT)");
+                + " enc INTEGER DEFAULT 0, enc_raw TEXT, delivered_at INTEGER DEFAULT 0,"
+                + " read_at INTEGER DEFAULT 0, read_req INTEGER DEFAULT 0)");
         d.execSQL("CREATE UNIQUE INDEX idx_msg ON messages(account_id, folder, uid)");
         d.execSQL("CREATE INDEX idx_thread ON messages(thread_key)");
         d.execSQL("CREATE UNIQUE INDEX idx_msgid ON messages(account_id, msgid)");
@@ -84,6 +85,30 @@ public class Db extends SQLiteOpenHelper {
                 d.execSQL("CREATE TABLE IF NOT EXISTS reactions (thread_key TEXT, account_id INTEGER,"
                         + " target_msgid TEXT, reactor TEXT, emoji TEXT, ts INTEGER,"
                         + " PRIMARY KEY(thread_key, target_msgid, reactor))");
+            } catch (Exception ignored) {
+            }
+        }
+        if (oldV < 23) {
+            try {
+                d.execSQL("ALTER TABLE messages ADD COLUMN read_at INTEGER DEFAULT 0");
+            } catch (Exception ignored) {
+            }
+            try {
+                d.execSQL("ALTER TABLE messages ADD COLUMN read_req INTEGER DEFAULT 0");
+            } catch (Exception ignored) {
+            }
+        }
+        if (oldV < 22) {
+            try {
+                d.execSQL("ALTER TABLE messages ADD COLUMN delivered_at INTEGER DEFAULT 0");
+            } catch (Exception ignored) {
+            }
+            // Раньше двойная галочка появлялась после копирования письма в
+            // «Отправленные» на сервере. Это не доставка получателю: сбрасываем
+            // старые такие отметки, оставляя только настоящие отчёты.
+            try {
+                d.execSQL("UPDATE messages SET state=3 WHERE outgoing=1 AND state=4"
+                        + " AND (delivered_at IS NULL OR delivered_at=0)");
             } catch (Exception ignored) {
             }
         }
@@ -589,6 +614,9 @@ public class Db extends SQLiteOpenHelper {
         v.put("quote_author", m.quoteAuthor);
         v.put("quote_text", m.quoteText);
         v.put("state", m.state);
+        v.put("delivered_at", m.deliveredAt);
+        v.put("read_at", m.readAt);
+        v.put("read_req", m.readRequested ? 1 : 0);
         v.put("html", m.html);
         v.put("enc", m.enc ? 1 : 0);
         if (m.encRaw != null && m.encRaw.length() > 0) v.put("enc_raw", m.encRaw);
@@ -679,7 +707,6 @@ public class Db extends SQLiteOpenHelper {
         v.put("folder", folder);
         v.put("uid", uid);
         v.put("date", date);
-        v.put("state", MailMessage.ST_DELIVERED);
         if (msgid != null && msgid.length() > 0) v.put("msgid", msgid);
         if (rawPath != null) v.put("raw_path", rawPath);
         try {
@@ -692,7 +719,8 @@ public class Db extends SQLiteOpenHelper {
         List<MailMessage> out = new ArrayList<MailMessage>();
         Cursor c = getReadableDatabase().rawQuery(
                 "SELECT id,account_id,folder,uid,thread_key,peer_name,peer_email,subject,date,snippet,"
-                        + "body,seen,outgoing,raw_path,has_attach,quote_author,quote_text,state,html,enc,msgid"
+                        + "body,seen,outgoing,raw_path,has_attach,quote_author,quote_text,state,html,enc,msgid,"
+                        + "delivered_at,read_at,read_req"
                         + " FROM messages WHERE thread_key=? ORDER BY date ASC",
                 new String[]{key});
         try {
@@ -706,7 +734,8 @@ public class Db extends SQLiteOpenHelper {
     public MailMessage message(long id) {
         Cursor c = getReadableDatabase().rawQuery(
                 "SELECT id,account_id,folder,uid,thread_key,peer_name,peer_email,subject,date,snippet,"
-                        + "body,seen,outgoing,raw_path,has_attach,quote_author,quote_text,state,html,enc,msgid"
+                        + "body,seen,outgoing,raw_path,has_attach,quote_author,quote_text,state,html,enc,msgid,"
+                        + "delivered_at,read_at,read_req"
                         + " FROM messages WHERE id=?",
                 new String[]{String.valueOf(id)});
         try {
@@ -747,6 +776,9 @@ public class Db extends SQLiteOpenHelper {
         m.html = c.isNull(18) ? "" : c.getString(18);
         m.enc = c.getInt(19) == 1;
         m.msgid = c.isNull(20) ? "" : c.getString(20);
+        m.deliveredAt = c.getLong(21);
+        m.readAt = c.getLong(22);
+        m.readRequested = c.getInt(23) == 1;
         return m;
     }
 
@@ -2398,13 +2430,71 @@ public class Db extends SQLiteOpenHelper {
         }
     }
 
-    /** Письмо найдено на сервере в «Отправленных» — ставим двойную галочку. */
+    /** Пришло техническое подтверждение доставки: двойная галочка и время. */
     public void markDelivered(String msgid) {
+        markDelivered(msgid, System.currentTimeMillis());
+    }
+
+    public void markDelivered(String msgid, long when) {
         if (msgid == null || msgid.length() == 0) return;
+        if (when <= 0) when = System.currentTimeMillis();
+        try {
+            getWritableDatabase().execSQL(
+                    "UPDATE messages SET state=?, delivered_at=CASE"
+                            + " WHEN delivered_at IS NULL OR delivered_at=0 OR delivered_at>?"
+                            + " THEN ? ELSE delivered_at END"
+                            + " WHERE msgid=? AND outgoing=1 AND state>=?",
+                    new Object[]{MailMessage.ST_DELIVERED, when, when, msgid,
+                            MailMessage.ST_SENT});
+        } catch (Exception ignored) {
+        }
+    }
+
+    /** Пришло подтверждение прочтения: время прочтения (и доставки, если её не было). */
+    public void markRead(String msgid, long when) {
+        if (msgid == null || msgid.length() == 0) return;
+        if (when <= 0) when = System.currentTimeMillis();
+        try {
+            getWritableDatabase().execSQL(
+                    "UPDATE messages SET state=?,"
+                            + " delivered_at=CASE WHEN delivered_at IS NULL OR delivered_at=0"
+                            + " OR delivered_at>? THEN ? ELSE delivered_at END,"
+                            + " read_at=CASE WHEN read_at IS NULL OR read_at=0 OR read_at>?"
+                            + " THEN ? ELSE read_at END"
+                            + " WHERE msgid=? AND outgoing=1 AND state>=?",
+                    new Object[]{MailMessage.ST_DELIVERED, when, when, when, when,
+                            msgid, MailMessage.ST_SENT});
+        } catch (Exception ignored) {
+        }
+    }
+
+    /** Входящие письма, которые просят отчёт о прочтении и ещё не отчитались. */
+    public List<MailMessage> pendingReadReceipts(String threadKey) {
+        List<MailMessage> out = new ArrayList<MailMessage>();
+        Cursor c = getReadableDatabase().rawQuery(
+                "SELECT id,account_id,folder,uid,thread_key,peer_name,peer_email,subject,date,snippet,"
+                        + "body,seen,outgoing,raw_path,has_attach,quote_author,quote_text,state,html,enc,msgid,"
+                        + "delivered_at,read_at,read_req"
+                        + " FROM messages WHERE thread_key=? AND outgoing=0 AND enc=1"
+                        + " AND read_req=1 AND msgid IS NOT NULL AND msgid<>''"
+                        + " ORDER BY date ASC",
+                new String[]{threadKey});
+        try {
+            while (c.moveToNext()) out.add(readMessage(c));
+        } finally {
+            c.close();
+        }
+        return out;
+    }
+
+    public void clearReadRequest(long messageId) {
         ContentValues v = new ContentValues();
-        v.put("state", MailMessage.ST_DELIVERED);
-        getWritableDatabase().update("messages", v, "msgid=? AND outgoing=1 AND state>=?",
-                new String[]{msgid, String.valueOf(MailMessage.ST_SENT)});
+        v.put("read_req", 0);
+        try {
+            getWritableDatabase().update("messages", v, "id=?",
+                    new String[]{String.valueOf(messageId)});
+        } catch (Exception ignored) {
+        }
     }
 
     public void markUnread(long id) {

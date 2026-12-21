@@ -78,7 +78,9 @@ final class MaskCommand {
         if (mk == null || mk[0] == null || mk[1] == null) return false;
         String body = encode(dict, seed);
         if (body == null) return false;
-        MailService.sendWithKey(ctx, db, a, to.trim(), body, key, mk[0], mk[1]);
+        String maskHeader = dict == 0 ? "0" : dict + ":" + seed;
+        MailService.sendWithKey(ctx, db, a, to.trim(), body, key, mk[0], mk[1],
+                maskHeader);
         return true;
     }
 }

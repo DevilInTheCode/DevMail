@@ -189,6 +189,13 @@ public class ChatAdapter extends BaseAdapter {
         return pos >= 0 && pos < rows.size() && rows.get(pos) instanceof Group;
     }
 
+    /** Нажатие на заголовок аккаунта: свернуть или раскрыть его чаты. */
+    public void toggleHeaderAt(int pos) {
+        if (pos < 0 || pos >= rows.size()) return;
+        Object o = rows.get(pos);
+        if (o instanceof Group) toggleGroup(((Group) o).accountId);
+    }
+
     @Override
     public int getCount() {
         return rows.size();
@@ -365,7 +372,6 @@ public class ChatAdapter extends BaseAdapter {
             state.setText(st == STATE_SYNC ? "🔄" : st == STATE_ERROR ? "🛑" : "");
             state.setVisibility(st == 0 ? View.GONE : View.VISIBLE);
         }
-        v.setOnClickListener(x -> toggleGroup(g.accountId));
         return v;
     }
 }

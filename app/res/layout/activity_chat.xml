@@ -399,6 +399,7 @@
         android:layout_height="wrap_content"
         android:orientation="horizontal"
         android:gravity="bottom"
+        android:baselineAligned="false"
         android:background="?attr/c_bar"
         android:paddingLeft="8dp"
         android:paddingRight="8dp"

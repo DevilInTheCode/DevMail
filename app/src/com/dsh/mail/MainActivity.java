@@ -205,7 +205,10 @@ public class MainActivity extends Activity {
         });
         swipe.attach();
         listChats.setOnItemClickListener((p, v, pos, id) -> {
-            if (chatAdapter.isHeader(pos)) return;
+            if (chatAdapter.isHeader(pos)) {
+                if (!selMode) chatAdapter.toggleHeaderAt(pos);
+                return;
+            }
             ChatItem it = chatAdapter.item(pos);
             if (it == null) return;
             if (selMode) {
@@ -338,6 +341,8 @@ public class MainActivity extends Activity {
         applyLangChips();
         applyAutoDl();
         applyDeleteSent();
+        applyDeliveryReceipts();
+        applyReadReceipts();
         applyDeleteEncrypted();
         applyCircleCamera();
         applyCircleQuality();
@@ -545,6 +550,38 @@ public class MainActivity extends Activity {
                         applyDeleteSent();
                     })
                     .show();
+        });
+    }
+
+    /** Технические подтверждения доставки в личных зашифрованных диалогах. */
+    private void applyDeliveryReceipts() {
+        TextView t = (TextView) findViewById(R.id.btnDeliveryReceipts);
+        if (t == null) return;
+        final boolean on = getSharedPreferences("ui", MODE_PRIVATE)
+                .getBoolean("delivery_receipts", true);
+        t.setText(L.t("Отчёты о доставке") + ": " + L.t(on ? "вкл" : "выкл"));
+        t.setOnClickListener(v -> {
+            boolean now = getSharedPreferences("ui", MODE_PRIVATE)
+                    .getBoolean("delivery_receipts", true);
+            getSharedPreferences("ui", MODE_PRIVATE).edit()
+                    .putBoolean("delivery_receipts", !now).apply();
+            applyDeliveryReceipts();
+        });
+    }
+
+    /** Отчёты о прочтении в личных зашифрованных диалогах. */
+    private void applyReadReceipts() {
+        TextView t = (TextView) findViewById(R.id.btnReadReceipts);
+        if (t == null) return;
+        final boolean on = getSharedPreferences("ui", MODE_PRIVATE)
+                .getBoolean("read_receipts", true);
+        t.setText(L.t("Отчёты о прочтении") + ": " + L.t(on ? "вкл" : "выкл"));
+        t.setOnClickListener(v -> {
+            boolean now = getSharedPreferences("ui", MODE_PRIVATE)
+                    .getBoolean("read_receipts", true);
+            getSharedPreferences("ui", MODE_PRIVATE).edit()
+                    .putBoolean("read_receipts", !now).apply();
+            applyReadReceipts();
         });
     }
 

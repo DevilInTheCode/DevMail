@@ -275,6 +275,7 @@ public class ChatActivity extends Activity {
         });
         adapter.setOnReaction(mm -> showReactionPicker(mm));
         adapter.setOnDoubleTap(mm -> showReactionPicker(mm));
+        adapter.setOnRetry(mm -> retry(mm));
         list.setAdapter(adapter);
         swipe = new ListSwipe(list, true, row -> row, (pos, dir) -> {
             MailMessage m = adapter.messageAt(pos);
@@ -1540,6 +1541,7 @@ public class ChatActivity extends Activity {
         readMark = max;
         adapter.setReadMark(readMark);
         db.markThreadSeen(threadKey);
+        MailService.sendPendingReadReceipts(this, db, accountId, threadKey);
         adapter.notifyDataSetChanged();
         // Разделитель «Непрочитанные» не убираем: он остаётся меткой до конца
         // просмотра чата, как в Telegram. При следующем открытии его уже не будет.
@@ -3144,7 +3146,7 @@ public class ChatActivity extends Activity {
         if (withAtts) { labels.add(L.t("Вложения")); ids.add(5); }
         labels.add(L.t("Удалить (локально)")); ids.add(4);
 
-        new AlertDialog.Builder(this)
+        AlertDialog.Builder menu = new AlertDialog.Builder(this)
                 .setTitle(m.outgoing ? L.t("Ваше сообщение") : (m.peerName.length() > 0 ? m.peerName : m.peerEmail))
                 .setItems(labels.toArray(new String[0]), (d, which) -> {
                     switch (ids.get(which)) {
@@ -3179,8 +3181,21 @@ public class ChatActivity extends Activity {
                             break;
                     }
                 })
-                .setNegativeButton(L.t("Отмена"), null)
-                .show();
+                .setNegativeButton(L.t("Отмена"), null);
+        if (m.outgoing && (m.deliveredAt > 0 || m.readAt > 0)) {
+            StringBuilder st = new StringBuilder();
+            if (m.deliveredAt > 0) {
+                st.append(L.t("Доставлено: ")).append(Ui.dateShort(m.deliveredAt)).append(" ")
+                        .append(Ui.timeShort(m.deliveredAt));
+            }
+            if (m.readAt > 0) {
+                if (st.length() > 0) st.append("\n");
+                st.append(L.t("Прочитано: ")).append(Ui.dateShort(m.readAt)).append(" ")
+                        .append(Ui.timeShort(m.readAt));
+            }
+            menu.setMessage(st.toString());
+        }
+        menu.show();
     }
 
     private void copy(String text) {
@@ -3323,6 +3338,87 @@ public class ChatActivity extends Activity {
                     load();
                 })
                 .show();
+    }
+
+    /** Повторная отправка неотправленного сообщения по кнопке на пузыре. */
+    private void retry(final MailMessage m) {
+        if (m == null || m.id <= 0 || m.state != MailMessage.ST_FAILED) return;
+        final Account acc = db.account(m.accountId);
+        if (acc == null) {
+            Toast.makeText(this, L.t("Нет аккаунта"), Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final MailGroup g = m.isGroup() ? db.group(m.threadKey) : null;
+        if (m.isGroup() && g == null) {
+            Toast.makeText(this, L.t("Групповой чат не настроен"), Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final List<File> files = new ArrayList<File>();
+        List<AttachmentInfo> infos = db.attachments(m.id);
+        boolean missing = false;
+        for (AttachmentInfo ai : infos) {
+            if (ai == null) continue;
+            if (ai.path == null || ai.path.length() == 0
+                    || !new File(ai.path).exists()) {
+                missing = true;
+                break;
+            }
+            files.add(new File(ai.path));
+        }
+        if (missing || (m.hasAttach && files.isEmpty())) {
+            Toast.makeText(this, L.t("Вложение недоступно"), Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final String text = retryText(m, files);
+        final String to = m.isGroup()
+                ? GroupChat.join(GroupChat.recipients(db, acc, g)) : m.peerEmail;
+        if (to == null || to.trim().length() == 0) {
+            Toast.makeText(this, L.t("Нет адреса получателя"), Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final String groupBody = m.isGroup()
+                ? GroupChat.messageBody(this, db, g, acc, text, null, null,
+                m.quoteAuthor, m.quoteText) : "";
+        db.updateMessageState(m.id, MailMessage.ST_SENDING);
+        load();
+        final long id = m.id;
+        new Thread(() -> {
+            try {
+                final String msgid;
+                if (g != null) {
+                    msgid = MailService.sendGroup(ChatActivity.this, db, acc, to, "",
+                            groupBody, files, id, m.threadKey, g.groupId);
+                } else {
+                    msgid = MailService.send(ChatActivity.this, db, acc, to, "",
+                            text, files, m.quoteAuthor, m.quoteText, id);
+                }
+                ui.post(() -> {
+                    db.finishSend(id, msgid, MailMessage.ST_SENT);
+                    load();
+                });
+            } catch (final Throwable e) {
+                ui.post(() -> {
+                    db.updateMessageState(id, MailMessage.ST_FAILED);
+                    load();
+                    Toast.makeText(ChatActivity.this,
+                            L.t("Письмо не отправлено"), Toast.LENGTH_LONG).show();
+                });
+            }
+        }).start();
+    }
+
+    /** Текст письма без автоматической подписи к вложению (она нужна только в пузыре). */
+    private String retryText(MailMessage m, List<File> files) {
+        String text = m.body == null ? "" : m.body;
+        if (files.isEmpty()) return text;
+        String caption;
+        if (files.size() == 1) {
+            File f = files.get(0);
+            caption = looksVoice(f) ? "" : fileEmoji(f) + " " + f.getName();
+        } else {
+            caption = "📎 " + attachNames(files);
+        }
+        return caption.length() > 0 && caption.equals(text) ? "" : text;
     }
 
     private void send() {

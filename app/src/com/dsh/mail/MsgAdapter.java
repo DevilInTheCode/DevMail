@@ -78,6 +78,11 @@ public class MsgAdapter extends BaseAdapter {
         void onDoubleTap(MailMessage m);
     }
 
+    /** Кнопка «Повторить» на неотправленном сообщении. */
+    public interface OnRetry {
+        void onRetry(MailMessage m);
+    }
+
     private final Context ctx;
     private final List<Row> rows = new ArrayList<Row>();
     private OnAttach onAttach;
@@ -86,6 +91,7 @@ public class MsgAdapter extends BaseAdapter {
     private OnLongPress onLongPress;
     private OnReaction onReaction;
     private OnDoubleTap onDoubleTap;
+    private OnRetry onRetry;
     private Map<Long, List<AttachmentInfo>> atts = new HashMap<Long, List<AttachmentInfo>>();
     private Map<String, List<Reaction>> reactions = new HashMap<String, List<Reaction>>();
     /** Имена участников для подписей у аватарок реакций. */
@@ -124,6 +130,10 @@ public class MsgAdapter extends BaseAdapter {
 
     public void setOnDoubleTap(OnDoubleTap l) {
         onDoubleTap = l;
+    }
+
+    public void setOnRetry(OnRetry l) {
+        onRetry = l;
     }
 
     public void setReactions(Map<String, List<Reaction>> map) {
@@ -859,6 +869,20 @@ public class MsgAdapter extends BaseAdapter {
                 state.setTextColor(0xFFFF5252);
             } else {
                 state.setTextColor(Ui.attr(ctx, R.attr.c_text2));
+            }
+        }
+        View retryOverlay = v.findViewById(R.id.retryOverlay);
+        TextView btnRetry = (TextView) v.findViewById(R.id.btnRetry);
+        if (retryOverlay != null && btnRetry != null) {
+            boolean failed = out && m.state == MailMessage.ST_FAILED;
+            retryOverlay.setVisibility(failed ? View.VISIBLE : View.GONE);
+            if (failed) {
+                btnRetry.setText(L.t("Повторить"));
+                btnRetry.setOnClickListener(x -> {
+                    if (onRetry != null) onRetry.onRetry(m);
+                });
+            } else {
+                btnRetry.setOnClickListener(null);
             }
         }
         bindReactions(v, m);

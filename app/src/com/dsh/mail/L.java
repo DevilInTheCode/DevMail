@@ -741,6 +741,20 @@ public final class L {
         DICT.put("по умолчанию", "default");
         DICT.put("Вернуть стандартный фон", "Restore the default background");
         DICT.put("Стандартный фон восстановлен", "Default background restored");
+        DICT.put("Повторить", "Retry");
+        DICT.put("Доставлено: ", "Delivered: ");
+        DICT.put("Прочитано: ", "Read: ");
+        DICT.put("Прочтение", "Read receipt");
+        DICT.put("Не удалось отправить отчёт о прочтении: ", "Could not send the read receipt: ");
+        DICT.put("Отчёты о прочтении", "Read receipts");
+        DICT.put("В личных зашифрованных диалогах приложение сообщает собеседнику, когда вы прочитали письмо. Выключите, чтобы не отправлять отчёт о прочтении.", "In encrypted one-to-one chats the app tells the other side when you have read a message. Turn this off to stop sending read receipts.");
+        DICT.put("Вложение недоступно", "Attachment is unavailable");
+        DICT.put("Доставка", "Delivery");
+        DICT.put("Не удалось отправить подтверждение: ",
+                "Could not send the delivery receipt: ");
+        DICT.put("Отчёты о доставке", "Delivery receipts");
+        DICT.put("В личных зашифрованных диалогах приложение автоматически отвечает техническим письмом. Выключите, чтобы не отправлять собеседнику подтверждение доставки.",
+                "In encrypted one-to-one chats the app automatically replies with a technical receipt. Turn this off to stop sending delivery confirmations to the other side.");
     }
 
     public static void init(Context c) {

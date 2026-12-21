@@ -629,6 +629,41 @@ public final class MailService {
         } catch (Exception ignored) {
         }
 
+        // Техническое подтверждение доставки не показываем в чате: помечаем
+        // исходное письмо доставленным и убираем служебный конверт.
+        String readReceiptFor = hdr(src, "X-DevMail-Read-Receipt").trim();
+        String readRequestFor = hdr(src, "X-DevMail-Read-Request").trim();
+        String deliveryReceiptFor = hdr(src, "X-DevMail-Delivery-Receipt").trim();
+        String deliveryRequestFor = hdr(src, "X-DevMail-Delivery-Request").trim();
+        if (readReceiptFor.length() > 0) {
+            if (folderKind != FOLDER_SENT) {
+                long receiptTime = 0;
+                try {
+                    Date rd = src.getSentDate();
+                    if (rd != null) receiptTime = rd.getTime();
+                } catch (Exception ignored) {
+                }
+                db.markRead(readReceiptFor, receiptTime);
+            }
+            if (folderKind == FOLDER_INBOX) cleanupMail[0] = true;
+            if (raw != null) raw.delete();
+            return true;
+        }
+        if (deliveryReceiptFor.length() > 0) {
+            if (folderKind != FOLDER_SENT) {
+                long receiptTime = 0;
+                try {
+                    Date rd = src.getSentDate();
+                    if (rd != null) receiptTime = rd.getTime();
+                } catch (Exception ignored) {
+                }
+                db.markDelivered(deliveryReceiptFor, receiptTime);
+            }
+            if (folderKind == FOLDER_INBOX) cleanupMail[0] = true;
+            if (raw != null) raw.delete();
+            return true;
+        }
+
         // Тема на проводе всегда нейтральная, а в локальной базе сообщения
         // DevMail темы не хранят: название чата/собеседника живёт отдельно.
         String subject = "";
@@ -806,6 +841,13 @@ public final class MailService {
         boolean enc = false;
         boolean decryptedOk = false;
         String encRaw = null;
+        // Прямое письмо могло быть замаскировано с новым seed. Заголовок
+        // содержит именно тот набор/seed, которым оно закодировано, поэтому
+        // применяем его до расшифровки. Для групп это уже сделано выше.
+        if (groupHeader.length() == 0 && chatKey != null
+                && hdr(src, "X-DevMail-Mask").length() > 0) {
+            applyHeaderMask(db, msgThread, hdr(src, "X-DevMail-Mask"));
+        }
         // Маскировка под обычные фразы: в тексте нет ни base64, ни меток.
         // Пробуем снять её раньше, чем искать блок — иначе такие письма
         // выглядели бы как обычная переписка (что тоже допустимо).
@@ -827,14 +869,6 @@ public final class MailService {
                     body = masked;
                 }
             }
-        }
-        // Прямое письмо могло быть замаскировано с новым seed. Заголовок
-        // содержит именно тот набор/seed, которым оно закодировано, поэтому
-        // применяем его до расшифровки. Для групп это уже сделано выше.
-        if (groupHeader.length() == 0 && chatKey != null
-                && hdr(src, "X-DevMail-Mask").length() > 0
-                && !E2E.looksEncrypted(body)) {
-            applyHeaderMask(db, msgThread, hdr(src, "X-DevMail-Mask"));
         }
         if (!enc && E2E.looksEncrypted(body)) {
             enc = true;
@@ -1142,7 +1176,10 @@ public final class MailService {
         mm.outgoing = outgoing;
         mm.rawPath = rawPath;
         mm.hasAttach = !atts.isEmpty();
-        mm.state = outgoing ? MailMessage.ST_DELIVERED : 0;
+        mm.state = outgoing ? MailMessage.ST_SENT : 0;
+        mm.readRequested = readRequestFor.length() > 0 && folderKind == FOLDER_INBOX
+                && !outgoing && !fromSelf && groupHeader.length() == 0
+                && chatKey != null && enc;
         // Зашифрованное письмо показываем расшифрованным текстом: исходный
         // HTML (например, обёртка тепловой карты) иначе перекрыл бы его
         // в пузыре чата и получатель видел бы только служебный отчёт.
@@ -1155,7 +1192,6 @@ public final class MailService {
                 if (raw != null) raw.delete();
                 return false;
             }
-            if (outgoing) db.markDelivered(mm.msgid);
             db.deleteAttachmentsFor(existingId);
             for (AttachmentInfo ai : atts) {
                 ai.messageId = existingId;
@@ -1184,14 +1220,12 @@ public final class MailService {
             }
             if (localId > 0) {
                 db.adoptSent(localId, folder, uid, mm.msgid, date, rawPath);
-                db.markDelivered(mm.msgid);
                 Log.d(TAG, "adopted " + a.email + " " + folder + " #" + uid + " -> " + localId);
                 return false;
             }
         }
 
         long id = db.insertMessage(mm);
-        if (outgoing) db.markDelivered(mm.msgid);
         if (id <= 0) {
             if (raw != null) raw.delete();
             return false;
@@ -1204,6 +1238,28 @@ public final class MailService {
         boolean allAtt = AttachStore.autoFetch(ctx, db, mm, id);
         if (folderKind == FOLDER_INBOX && enc && decryptedOk && allAtt
                 && AttachStore.cleanupEncrypted(ctx)) cleanupMail[0] = true;
+
+        // Подтверждаем доставку только в личном зашифрованном диалоге.
+        // Ответ — служебное письмо с заголовком, в чате он не появляется.
+        if (folderKind == FOLDER_INBOX && !outgoing && !fromSelf
+                && deliveryRequestFor.length() > 0
+                && groupHeader.length() == 0 && chatKey != null && enc
+                && peerEmail.length() > 0 && deliveryReceiptsEnabled(ctx)) {
+            final Account fa = a;
+            final String fTo = peerEmail;
+            final String fThread = msgThread;
+            final String fKey = chatKey;
+            String[] fm = db.chatMarkers(msgThread);
+            final String fMb = fm == null ? null : fm[0];
+            final String fMe = fm == null ? null : fm[1];
+            final String fReceipt = deliveryRequestFor;
+            new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    sendDeliveryReceipt(ctx, db, fa, fTo, fThread, fKey, fMb, fMe, fReceipt);
+                }
+            }).start();
+        }
         return true;
     }
 
@@ -1351,6 +1407,75 @@ public final class MailService {
         return false;
     }
 
+    /** Отправка технического подтверждения доставки в личном шифрованном диалоге. */
+    private static void sendDeliveryReceipt(final Context ctx, final Db db, final Account a,
+                                            final String to, final String threadKey,
+                                            final String key, final String mb, final String me,
+                                            final String receiptFor) {
+        try {
+            sendInternal(ctx, db, a, to, "", "", null, "", "", 1, threadKey, null,
+                    key, mb, me, false, null, receiptFor, null);
+        } catch (Exception e) {
+            Log.w(TAG, "delivery receipt: " + e);
+            try {
+                db.log(L.t("Доставка"), L.t("Не удалось отправить подтверждение: ")
+                        + describe(e));
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    /** Отправляет отчёт о прочтении, если собеседник попросил об этом. */
+    private static void sendReadReceipt(final Context ctx, final Db db, final Account a,
+                                        final String to, final String threadKey,
+                                        final String key, final String mb, final String me,
+                                        final String receiptFor) throws Exception {
+        sendInternal(ctx, db, a, to, "", "", null, "", "", 1, threadKey, null,
+                key, mb, me, false, null, null, receiptFor);
+    }
+
+    /**
+     * Ответить на отложенные запросы прочтения в личном шифрованном чате.
+     * Вызывается, когда пользователь действительно дочитал чат до конца.
+     */
+    public static void sendPendingReadReceipts(final Context ctx, final Db db,
+                                               final long accountId, final String threadKey) {
+        if (threadKey == null || threadKey.length() == 0) return;
+        if (threadKey.indexOf("|group:") >= 0) return;
+        if (!readReceiptsEnabled(ctx)) return;
+        final List<MailMessage> pending = db.pendingReadReceipts(threadKey);
+        if (pending.isEmpty()) return;
+        final Account a = db.account(accountId);
+        final String key = db.chatKey(threadKey);
+        if (a == null || key == null) return;
+        String[] fm = db.chatMarkers(threadKey);
+        final String mb = fm == null ? null : fm[0];
+        final String me = fm == null ? null : fm[1];
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                for (MailMessage mm : pending) {
+                    if (mm == null || mm.msgid == null || mm.msgid.length() == 0
+                            || mm.peerEmail == null || mm.peerEmail.trim().length() == 0) {
+                        continue;
+                    }
+                    try {
+                        sendReadReceipt(ctx, db, a, mm.peerEmail, threadKey, key, mb, me, mm.msgid);
+                        db.clearReadRequest(mm.id);
+                    } catch (Exception e) {
+                        Log.w(TAG, "read receipt: " + e);
+                        try {
+                            db.log(L.t("Прочтение"), L.t("Не удалось отправить отчёт о прочтении: ")
+                                    + describe(e));
+                        } catch (Exception ignored) {
+                        }
+                        break;
+                    }
+                }
+            }
+        }).start();
+    }
+
     /** В групповом письме seed маскировки мог прийти раньше приглашения. */
     private static void applyHeaderMask(Db db, String threadKey, String value) {
         if (db == null || threadKey == null || threadKey.length() == 0
@@ -1366,6 +1491,13 @@ public final class MailService {
         try {
             id = Integer.parseInt(idPart);
         } catch (Exception e) {
+            return;
+        }
+        if (id == 0) {
+            try {
+                if (db.maskDict(threadKey) != 0) db.setMask(threadKey, 0, null);
+            } catch (Exception ignored) {
+            }
             return;
         }
         if (id < 1 || id > Mask.IDS.length || !Mask.validSeed(seed)) return;
@@ -1630,7 +1762,7 @@ public final class MailService {
     public static String send(Context ctx, Db db, Account a, String to, String subject, String body,
                               List<File> attach, String quoteAuthor, String quoteText, long localId) throws Exception {
         return sendInternal(ctx, db, a, to, subject, body, attach, quoteAuthor, quoteText,
-                localId, null, null, null, null, null);
+                localId, null, null, null, null, null, true, null, null, null);
     }
 
     /**
@@ -1651,7 +1783,7 @@ public final class MailService {
         if (!db.encEnabled(cryptThread)) db.setEncEnabled(cryptThread, true);
         String groupThread = cryptThread;
         return sendInternal(ctx, db, a, to, subject, body, attach, "", "", localId,
-                groupThread, groupId, null, null, null);
+                groupThread, groupId, null, null, null, true, null, null, null);
     }
 
     /**
@@ -1661,16 +1793,24 @@ public final class MailService {
      */
     public static String sendWithKey(Context ctx, Db db, Account a, String to, String body,
                                      String key, String mb, String me) throws Exception {
+        return sendWithKey(ctx, db, a, to, body, key, mb, me, null);
+    }
+
+    /** То же, но с явным техническим заголовком маскировки (команда смены маски). */
+    static String sendWithKey(Context ctx, Db db, Account a, String to, String body,
+                              String key, String mb, String me, String maskHeader) throws Exception {
         if (key == null || !E2E.validKey(key)) throw new Exception(L.t("Нет ключа"));
         return sendInternal(ctx, db, a, to, "", body, null, "", "", 1, null, null,
-                key, mb, me);
+                key, mb, me, false, maskHeader, null, null);
     }
 
     private static String sendInternal(Context ctx, Db db, Account a, String to, String subject,
                                        String body, List<File> attach, String quoteAuthor,
                                        String quoteText, long localId, String cryptThread,
                                        String groupId, String overrideKey, String overrideMb,
-                                       String overrideMe) throws Exception {
+                                       String overrideMe, boolean requestDelivery,
+                                       String maskHeader, String deliveryReceipt,
+                                       String readReceipt) throws Exception {
         List<File> files = attach == null ? new ArrayList<File>() : attach;
         if (a.smtpHost == null || a.smtpHost.trim().isEmpty()) throw new Exception(L.t("не задан SMTP-сервер"));
         String text = body == null ? "" : body;
@@ -1704,6 +1844,8 @@ public final class MailService {
         List<File> tmpContainers = new ArrayList<File>();
         int usedMask = 0;
         String usedMaskSeed = "";
+        int activeMaskId = 0;
+        String activeMaskSeed = "";
         if (cryptKey != null && (overrideKey != null || db.encEnabled(threadForKey))) {
             long totalRaw = 0;
             for (File f : files) {
@@ -1728,6 +1870,8 @@ public final class MailService {
             }
             int maskId = overrideKey == null ? db.maskDict(threadForKey) : 0;
             String maskSeed = overrideKey == null ? db.maskSeed(threadForKey) : null;
+            activeMaskId = maskId;
+            activeMaskSeed = maskSeed == null ? "" : maskSeed;
             String masked = null;
             if (maskId == Mask.HTML) {
                 masked = Mask.encodeHtml(cryptKey, full);
@@ -1784,9 +1928,35 @@ public final class MailService {
         // Маска может разойтись по времени с командой/приглашением. Кладём
         // использованный набор и seed в заголовок, чтобы получатель смог снять
         // маску именно этим письмом — и в группе, и в личном диалоге.
-        if (usedMask >= 1 && usedMask <= Mask.IDS.length
+        // В личном зашифрованном диалоге сообщаем и текущее состояние (в том
+        // числе «выключено»), чтобы смена маски доходила даже без команды.
+        boolean direct = groupId == null || groupId.length() == 0;
+        String maskValue = maskHeader;
+        if (maskValue == null && usedMask >= 1 && usedMask <= Mask.IDS.length
                 && Mask.validSeed(usedMaskSeed)) {
-            m.setHeader("X-DevMail-Mask", usedMask + ":" + usedMaskSeed);
+            maskValue = usedMask + ":" + usedMaskSeed;
+        } else if (maskValue == null && requestDelivery && direct && enc) {
+            if (activeMaskId >= 1 && activeMaskId <= Mask.IDS.length
+                    && Mask.validSeed(activeMaskSeed)) {
+                maskValue = activeMaskId + ":" + activeMaskSeed;
+            } else {
+                maskValue = "0";
+            }
+        }
+        if (maskValue != null && maskValue.length() > 0) {
+            m.setHeader("X-DevMail-Mask", maskValue);
+        }
+        // Запрос подтверждения доставки — только для зашифрованного
+        // личного диалога. В группы и обычные письма его не добавляем.
+        if (requestDelivery && direct && enc && groupId == null) {
+            m.setHeader("X-DevMail-Delivery-Request", msgid);
+            m.setHeader("X-DevMail-Read-Request", msgid);
+        }
+        if (deliveryReceipt != null && deliveryReceipt.length() > 0) {
+            m.setHeader("X-DevMail-Delivery-Receipt", deliveryReceipt);
+        }
+        if (readReceipt != null && readReceipt.length() > 0) {
+            m.setHeader("X-DevMail-Read-Receipt", readReceipt);
         }
 
         if (!wireFiles.isEmpty()) {
@@ -1858,7 +2028,9 @@ public final class MailService {
         // Из группового чата копия отправленного письма на сервере не нужна:
         // история живёт в приложении, а сервер не должен хранить переписку.
         if (deleteSentEnabled(ctx) || (groupId != null && groupId.length() > 0)
-                || (enc && AttachStore.cleanupEncrypted(ctx))) {
+                || (enc && AttachStore.cleanupEncrypted(ctx))
+                || (deliveryReceipt != null && deliveryReceipt.length() > 0)
+                || (readReceipt != null && readReceipt.length() > 0)) {
             try {
                 deleteSentFromServer(a, msgid);
                 db.log(L.t("Отправленные"), L.t("Копия удалена с сервера: ") + msgid);
@@ -1883,6 +2055,18 @@ public final class MailService {
     public static boolean deleteSentEnabled(Context ctx) {
         return ctx != null && ctx.getSharedPreferences("ui", Context.MODE_PRIVATE)
                 .getBoolean("del_sent", false);
+    }
+
+    /** Присылать ли техническое подтверждение доставки в личных шифрованных чатах. */
+    private static boolean deliveryReceiptsEnabled(Context ctx) {
+        return ctx != null && ctx.getSharedPreferences("ui", Context.MODE_PRIVATE)
+                .getBoolean("delivery_receipts", true);
+    }
+
+    /** Присылать ли отчёт о прочтении в личных шифрованных чатах. */
+    private static boolean readReceiptsEnabled(Context ctx) {
+        return ctx != null && ctx.getSharedPreferences("ui", Context.MODE_PRIVATE)
+                .getBoolean("read_receipts", true);
     }
 
     /**

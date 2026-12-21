@@ -11,6 +11,12 @@ public class MailMessage {
 
     /** 0 — обычное письмо, 1..4 — статус исходящего. */
     public int state;
+    /** Время, когда пришло подтверждение доставки (0 — отчёта ещё не было). */
+    public long deliveredAt;
+    /** Время, когда собеседник прочитал сообщение (0 — отчёта ещё не было). */
+    public long readAt;
+    /** Входящее письмо просит прислать отчёт о прочтении. */
+    public boolean readRequested;
     public long id;
     public long accountId;
     public String folder = "";
