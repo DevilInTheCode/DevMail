@@ -2060,13 +2060,13 @@ public final class MailService {
     /** Присылать ли техническое подтверждение доставки в личных шифрованных чатах. */
     private static boolean deliveryReceiptsEnabled(Context ctx) {
         return ctx != null && ctx.getSharedPreferences("ui", Context.MODE_PRIVATE)
-                .getBoolean("delivery_receipts", true);
+                .getBoolean("receipts", true);
     }
 
     /** Присылать ли отчёт о прочтении в личных шифрованных чатах. */
     private static boolean readReceiptsEnabled(Context ctx) {
         return ctx != null && ctx.getSharedPreferences("ui", Context.MODE_PRIVATE)
-                .getBoolean("read_receipts", true);
+                .getBoolean("receipts", true);
     }
 
     /**

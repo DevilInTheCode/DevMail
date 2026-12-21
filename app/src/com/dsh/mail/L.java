@@ -747,6 +747,7 @@ public final class L {
         DICT.put("Прочтение", "Read receipt");
         DICT.put("Не удалось отправить отчёт о прочтении: ", "Could not send the read receipt: ");
         DICT.put("Отчёты о прочтении", "Read receipts");
+        DICT.put("Собеседник видит, когда вы получили и прочитали письмо, если включена эта опция.", "The other side can see when you received and read a message when this option is on.");
         DICT.put("В личных зашифрованных диалогах приложение сообщает собеседнику, когда вы прочитали письмо. Выключите, чтобы не отправлять отчёт о прочтении.", "In encrypted one-to-one chats the app tells the other side when you have read a message. Turn this off to stop sending read receipts.");
         DICT.put("Вложение недоступно", "Attachment is unavailable");
         DICT.put("Доставка", "Delivery");

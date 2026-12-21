@@ -2,6 +2,7 @@ package com.dsh.mail;
 
 import android.app.Application;
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
 
 import java.io.File;
@@ -27,6 +28,7 @@ public class App extends Application {
         super.onCreate();
         appContext = this;
         L.init(this);
+        migrateReceiptSettings();
         installHandler();
         // Чистим старые сырые групповые конверты, попавшие в базу до 6.8.
         // Делаем это в фоне, чтобы не тормозить запуск.
@@ -38,6 +40,18 @@ public class App extends Application {
             } catch (Throwable ignored) {
             }
         }).start();
+    }
+
+    /** До 7.5 отчёты о доставке и прочтении включались раздельно; теперь один переключатель. */
+    private void migrateReceiptSettings() {
+        try {
+            SharedPreferences sp = getSharedPreferences("ui", MODE_PRIVATE);
+            if (sp.contains("receipts")) return;
+            boolean delivery = sp.getBoolean("delivery_receipts", true);
+            boolean read = sp.getBoolean("read_receipts", true);
+            sp.edit().putBoolean("receipts", delivery && read).apply();
+        } catch (Throwable ignored) {
+        }
     }
 
     private void installHandler() {

@@ -341,7 +341,6 @@ public class MainActivity extends Activity {
         applyLangChips();
         applyAutoDl();
         applyDeleteSent();
-        applyDeliveryReceipts();
         applyReadReceipts();
         applyDeleteEncrypted();
         applyCircleCamera();
@@ -553,34 +552,18 @@ public class MainActivity extends Activity {
         });
     }
 
-    /** Технические подтверждения доставки в личных зашифрованных диалогах. */
-    private void applyDeliveryReceipts() {
-        TextView t = (TextView) findViewById(R.id.btnDeliveryReceipts);
-        if (t == null) return;
-        final boolean on = getSharedPreferences("ui", MODE_PRIVATE)
-                .getBoolean("delivery_receipts", true);
-        t.setText(L.t("Отчёты о доставке") + ": " + L.t(on ? "вкл" : "выкл"));
-        t.setOnClickListener(v -> {
-            boolean now = getSharedPreferences("ui", MODE_PRIVATE)
-                    .getBoolean("delivery_receipts", true);
-            getSharedPreferences("ui", MODE_PRIVATE).edit()
-                    .putBoolean("delivery_receipts", !now).apply();
-            applyDeliveryReceipts();
-        });
-    }
-
-    /** Отчёты о прочтении в личных зашифрованных диалогах. */
+    /** Отчёты о доставке и прочтении: один общий переключатель. */
     private void applyReadReceipts() {
         TextView t = (TextView) findViewById(R.id.btnReadReceipts);
         if (t == null) return;
         final boolean on = getSharedPreferences("ui", MODE_PRIVATE)
-                .getBoolean("read_receipts", true);
+                .getBoolean("receipts", true);
         t.setText(L.t("Отчёты о прочтении") + ": " + L.t(on ? "вкл" : "выкл"));
         t.setOnClickListener(v -> {
             boolean now = getSharedPreferences("ui", MODE_PRIVATE)
-                    .getBoolean("read_receipts", true);
+                    .getBoolean("receipts", true);
             getSharedPreferences("ui", MODE_PRIVATE).edit()
-                    .putBoolean("read_receipts", !now).apply();
+                    .putBoolean("receipts", !now).apply();
             applyReadReceipts();
         });
     }

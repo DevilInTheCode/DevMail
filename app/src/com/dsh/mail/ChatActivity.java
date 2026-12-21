@@ -3571,6 +3571,7 @@ public class ChatActivity extends Activity {
                 }
             }
         }
+        pendingBottom = true;
         load();
 
         new Thread(() -> {

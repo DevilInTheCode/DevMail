@@ -203,6 +203,15 @@
                     android:textColor="?attr/c_text" />
 
                 <TextView
+                    android:id="@+id/btnAddAccount"
+                    style="@style/Card"
+                    android:gravity="center"
+                    android:text="@string/add_account"
+                    android:textSize="15sp"
+                    android:textStyle="bold"
+                    android:textColor="?attr/c_accent" />
+
+                <TextView
                     android:id="@+id/btnDeleteSent"
                     style="@style/Card"
                     android:textSize="14sp"
@@ -226,23 +235,6 @@
                     android:textSize="12sp" />
 
                 <TextView
-                    android:id="@+id/btnDeliveryReceipts"
-                    style="@style/Card"
-                    android:textSize="14sp"
-                    android:textColor="?attr/c_text" />
-
-                <TextView
-                    android:id="@+id/deliveryReceiptsHint"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginLeft="18dp"
-                    android:layout_marginRight="18dp"
-                    android:layout_marginBottom="8dp"
-                    android:text="В личных зашифрованных диалогах приложение автоматически отвечает техническим письмом. Выключите, чтобы не отправлять собеседнику подтверждение доставки."
-                    android:textColor="?attr/c_text2"
-                    android:textSize="12sp" />
-
-                <TextView
                     android:id="@+id/btnReadReceipts"
                     style="@style/Card"
                     android:textSize="14sp"
@@ -255,18 +247,9 @@
                     android:layout_marginLeft="18dp"
                     android:layout_marginRight="18dp"
                     android:layout_marginBottom="8dp"
-                    android:text="В личных зашифрованных диалогах приложение сообщает собеседнику, когда вы прочитали письмо. Выключите, чтобы не отправлять отчёт о прочтении."
+                    android:text="Собеседник видит, когда вы получили и прочитали письмо, если включена эта опция."
                     android:textColor="?attr/c_text2"
                     android:textSize="12sp" />
-
-                <TextView
-                    android:id="@+id/btnAddAccount"
-                    style="@style/Card"
-                    android:gravity="center"
-                    android:text="@string/add_account"
-                    android:textSize="15sp"
-                    android:textStyle="bold"
-                    android:textColor="?attr/c_accent" />
 
                 <TextView style="@style/Section" android:text="ПАМЯТЬ" />
 
