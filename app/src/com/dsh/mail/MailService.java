@@ -443,7 +443,11 @@ public final class MailService {
             // иначе каждый синк заново тянул годовалые письма и забивал журнал.
             // Запас в двое суток: часы сервера и телефона расходятся, и свежее
             // письмо с чуть более ранней датой раньше навсегда пропадало.
-            if (since > 0 && olderThan(m, since - SYNC_SKEW_MS)) {
+            // Отсечку по времени применяем только к первичной загрузке.
+            // Инкрементальный синк видит UID, которых раньше не было: письмо
+            // могло быть отправлено давно, а доставлено только сейчас, и его
+            // нельзя выбрасывать — оно должно встать в чат по времени отправки.
+            if (!incremental && since > 0 && olderThan(m, since - SYNC_SKEW_MS)) {
                 if (knownId == 0) r.oldSkipped++;
                 continue;
             }
@@ -637,12 +641,7 @@ public final class MailService {
         String deliveryRequestFor = hdr(src, "X-DevMail-Delivery-Request").trim();
         if (readReceiptFor.length() > 0) {
             if (folderKind != FOLDER_SENT) {
-                long receiptTime = 0;
-                try {
-                    Date rd = src.getSentDate();
-                    if (rd != null) receiptTime = rd.getTime();
-                } catch (Exception ignored) {
-                }
+                long receiptTime = realSentTime(src);
                 db.markRead(readReceiptFor, receiptTime);
             }
             if (folderKind == FOLDER_INBOX) cleanupMail[0] = true;
@@ -651,12 +650,7 @@ public final class MailService {
         }
         if (deliveryReceiptFor.length() > 0) {
             if (folderKind != FOLDER_SENT) {
-                long receiptTime = 0;
-                try {
-                    Date rd = src.getSentDate();
-                    if (rd != null) receiptTime = rd.getTime();
-                } catch (Exception ignored) {
-                }
+                long receiptTime = realSentTime(src);
                 db.markDelivered(deliveryReceiptFor, receiptTime);
             }
             if (folderKind == FOLDER_INBOX) cleanupMail[0] = true;
@@ -1114,12 +1108,11 @@ public final class MailService {
         }
         if (snippet.length() > 120) snippet = snippet.substring(0, 120) + "…";
 
-        long date = 0;
-        try {
-            Date d = src.getSentDate();
-            if (d != null) date = d.getTime();
-        } catch (Exception ignored) {
-        }
+        // Время сообщения — момент отправки, а не момент получения сервером.
+        // Новые клиенты кладут epoch UTC в X-DevMail-Sent; для старых писем
+        // остаётся стандартный Date. Epoch одинаков во всех часовых поясах,
+        // поэтому сортировка не зависит от настроек телефона.
+        long date = realSentTime(src);
         if (date == 0) date = System.currentTimeMillis();
 
         boolean seen = false;
@@ -1507,6 +1500,28 @@ public final class MailService {
             }
         } catch (Exception ignored) {
         }
+    }
+
+    /** Реальное время отправки письма в epoch UTC (0 — не удалось определить). */
+    private static long realSentTime(Message src) {
+        if (src == null) return 0;
+        try {
+            String h = hdr(src, "X-DevMail-Sent").trim();
+            if (h.length() > 0) {
+                int sp = h.indexOf(' ');
+                if (sp < 0) sp = h.indexOf(';');
+                String epoch = sp > 0 ? h.substring(0, sp) : h;
+                long v = Long.parseLong(epoch.trim());
+                if (v > 0) return v;
+            }
+        } catch (Exception ignored) {
+        }
+        try {
+            Date d = src.getSentDate();
+            if (d != null) return d.getTime();
+        } catch (Exception ignored) {
+        }
+        return 0;
     }
 
     private static String hdr(Message m, String name) {
@@ -1911,7 +1926,11 @@ public final class MailService {
             enc = true;
         }
 
-        String msgid = "<" + System.currentTimeMillis() + "." + Math.abs(a.id)
+        // Реальное время отправки фиксируем один раз. В письме оно уходит
+        // техническим заголовком в UTC (epoch + ISO), чтобы получатель не
+        // зависел от времени, когда сервер положил письмо в папку.
+        long sentAt = System.currentTimeMillis();
+        String msgid = "<" + sentAt + "." + Math.abs(a.id)
                 + "@" + domain(a.email) + ">";
         try {
         Session s = Session.getInstance(props(a));
@@ -1919,9 +1938,11 @@ public final class MailService {
         m.setFrom(new InternetAddress(a.email));
         m.setRecipients(Message.RecipientType.TO, InternetAddress.parse(to, false));
         m.setSubject(WIRE_SUBJECT, "UTF-8");
-        m.setSentDate(new Date());
+        m.setSentDate(new Date(sentAt));
         m.setHeader("Message-ID", msgid);
         m.setHeader("X-DevMail-Mid", msgid);
+        m.setHeader("X-DevMail-Sent", sentAt + " "
+                + java.time.Instant.ofEpochMilli(sentAt).toString());
         if (groupId != null && groupId.length() > 0) {
             m.setHeader("Chat-Group-ID", groupId);
         }

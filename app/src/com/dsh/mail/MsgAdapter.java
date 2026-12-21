@@ -857,14 +857,26 @@ public class MsgAdapter extends BaseAdapter {
         TextView state = (TextView) v.findViewById(R.id.state);
         if (state != null) {
             String mark = "";
+            float alpha = 1f;
             if (m.outgoing) {
                 if (m.state == MailMessage.ST_SENDING) mark = "🕓";
                 else if (m.state == MailMessage.ST_FAILED) mark = "⚠";
-                else if (m.state == MailMessage.ST_SENT) mark = "✓";
-                else if (m.state == MailMessage.ST_DELIVERED) mark = "✓✓";
+                else if (m.state == MailMessage.ST_SENT) {
+                    mark = "✓";
+                    alpha = 0.5f;
+                } else if (m.state == MailMessage.ST_DELIVERED) {
+                    mark = "✓✓";
+                    alpha = 0.5f;
+                }
+                // Прочитано — единственный случай, когда галочки видны полностью.
+                if (m.readAt > 0) {
+                    mark = "✓✓";
+                    alpha = 1f;
+                }
             }
             state.setText(mark);
             state.setVisibility(mark.length() == 0 ? View.GONE : View.VISIBLE);
+            state.setAlpha(alpha);
             if (m.state == MailMessage.ST_FAILED) {
                 state.setTextColor(0xFFFF5252);
             } else {

@@ -721,7 +721,7 @@ public class Db extends SQLiteOpenHelper {
                 "SELECT id,account_id,folder,uid,thread_key,peer_name,peer_email,subject,date,snippet,"
                         + "body,seen,outgoing,raw_path,has_attach,quote_author,quote_text,state,html,enc,msgid,"
                         + "delivered_at,read_at,read_req"
-                        + " FROM messages WHERE thread_key=? ORDER BY date ASC",
+                        + " FROM messages WHERE thread_key=? ORDER BY date ASC, id ASC",
                 new String[]{key});
         try {
             while (c.moveToNext()) out.add(readMessage(c));
@@ -2423,7 +2423,21 @@ public class Db extends SQLiteOpenHelper {
     public void finishSend(long id, String msgid, int state) {
         ContentValues v = new ContentValues();
         v.put("state", state);
-        if (msgid != null && msgid.length() > 0) v.put("msgid", msgid);
+        if (msgid != null && msgid.length() > 0) {
+            v.put("msgid", msgid);
+            // Message-ID начинается с epoch реальной отправки. Берем его,
+            // чтобы локальный пузырь и копия у получателя имели одно время.
+            try {
+                if (msgid.startsWith("<")) {
+                    int dot = msgid.indexOf('.', 1);
+                    if (dot > 1) {
+                        long sentAt = Long.parseLong(msgid.substring(1, dot));
+                        if (sentAt > 0) v.put("date", sentAt);
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+        }
         try {
             getWritableDatabase().update("messages", v, "id=?", new String[]{String.valueOf(id)});
         } catch (Exception ignored) {

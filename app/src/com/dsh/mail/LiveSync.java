@@ -175,7 +175,7 @@ public final class LiveSync {
                         lastFull = now;
                         try {
                             MailService.SyncResult r = MailService.syncAccount(ctx, db, acc, true);
-                            if (r.added > 0) announce(r.added);
+                            if (r.added > 0 || r.repaired > 0) announce(r.added);
                             long got = db.maxUid(acc.id, folderName);
                             if (got > last) last = got;
                         } catch (Throwable e) {
@@ -200,7 +200,7 @@ public final class LiveSync {
                         last = max > last ? max : last + 1;
                         try {
                             MailService.SyncResult r = MailService.syncAccount(ctx, db, acc, true);
-                            if (r.added > 0) announce(r.added);
+                            if (r.added > 0 || r.repaired > 0) announce(r.added);
                             long got = db.maxUid(acc.id, folderName);
                             if (got > last) last = got;
                         } catch (Throwable e) {
@@ -286,14 +286,18 @@ public final class LiveSync {
     }
 
     private void announce(int added) {
-        try {
-            new Db(ctx).log(L.t("Новое письмо"), acc.email + ": " + added);
-        } catch (Throwable ignored) {
+        if (added > 0) {
+            try {
+                new Db(ctx).log(L.t("Новое письмо"), acc.email + ": " + added);
+            } catch (Throwable ignored) {
+            }
         }
         if (fgRefs == 0) {
-            try {
-                Notifier.newMail(ctx);
-            } catch (Throwable ignored) {
+            if (added > 0) {
+                try {
+                    Notifier.newMail(ctx);
+                } catch (Throwable ignored) {
+                }
             }
         } else {
             notifyUi();
