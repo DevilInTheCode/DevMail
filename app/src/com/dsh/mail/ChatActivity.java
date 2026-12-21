@@ -3144,9 +3144,12 @@ public class ChatActivity extends Activity {
         if (!m.outgoing) { labels.add(L.t("Отметить непрочитанным")); ids.add(3); }
         final boolean withAtts = m.hasAttach && !db.attachments(m.id).isEmpty();
         if (withAtts) { labels.add(L.t("Вложения")); ids.add(5); }
+        if (m.outgoing && (m.deliveredAt > 0 || m.readAt > 0)) {
+            labels.add(L.t("Отчёт о прочтении")); ids.add(9);
+        }
         labels.add(L.t("Удалить (локально)")); ids.add(4);
 
-        AlertDialog.Builder menu = new AlertDialog.Builder(this)
+        new AlertDialog.Builder(this)
                 .setTitle(m.outgoing ? L.t("Ваше сообщение") : (m.peerName.length() > 0 ? m.peerName : m.peerEmail))
                 .setItems(labels.toArray(new String[0]), (d, which) -> {
                     switch (ids.get(which)) {
@@ -3179,23 +3182,32 @@ public class ChatActivity extends Activity {
                         case 8:
                             showReactionPicker(m);
                             break;
+                        case 9:
+                            showReceiptInfo(m);
+                            break;
                     }
                 })
-                .setNegativeButton(L.t("Отмена"), null);
-        if (m.outgoing && (m.deliveredAt > 0 || m.readAt > 0)) {
-            StringBuilder st = new StringBuilder();
-            if (m.deliveredAt > 0) {
-                st.append(L.t("Доставлено: ")).append(Ui.dateShort(m.deliveredAt)).append(" ")
-                        .append(Ui.timeShort(m.deliveredAt));
-            }
-            if (m.readAt > 0) {
-                if (st.length() > 0) st.append("\n");
-                st.append(L.t("Прочитано: ")).append(Ui.dateShort(m.readAt)).append(" ")
-                        .append(Ui.timeShort(m.readAt));
-            }
-            menu.setMessage(st.toString());
+                .setNegativeButton(L.t("Отмена"), null)
+                .show();
+    }
+
+    /** Отдельное окно с временем доставки и прочтения сообщения. */
+    private void showReceiptInfo(MailMessage m) {
+        StringBuilder st = new StringBuilder();
+        if (m.deliveredAt > 0) {
+            st.append(L.t("Доставлено: ")).append(Ui.dateShort(m.deliveredAt)).append(" ")
+                    .append(Ui.timeShort(m.deliveredAt));
         }
-        menu.show();
+        if (m.readAt > 0) {
+            if (st.length() > 0) st.append("\n");
+            st.append(L.t("Прочитано: ")).append(Ui.dateShort(m.readAt)).append(" ")
+                    .append(Ui.timeShort(m.readAt));
+        }
+        new AlertDialog.Builder(this)
+                .setTitle(L.t("Отчёт о прочтении"))
+                .setMessage(st.length() > 0 ? st.toString() : L.t("Отчёт ещё не получен"))
+                .setPositiveButton(L.t("Ок"), null)
+                .show();
     }
 
     private void copy(String text) {
