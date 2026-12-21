@@ -3,6 +3,7 @@ package com.dsh.mail;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Color;
+import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.text.Html;
 import android.text.Spannable;
@@ -858,6 +859,7 @@ public class MsgAdapter extends BaseAdapter {
         if (state != null) {
             String mark = "";
             float alpha = 1f;
+            boolean bold = false;
             if (m.outgoing) {
                 if (m.state == MailMessage.ST_SENDING) mark = "🕓";
                 else if (m.state == MailMessage.ST_FAILED) mark = "⚠";
@@ -870,13 +872,15 @@ public class MsgAdapter extends BaseAdapter {
                 }
                 // Прочитано — единственный случай, когда галочки видны полностью.
                 if (m.readAt > 0) {
-                    mark = "✓✓";
+                    mark = "✔✔";
                     alpha = 1f;
+                    bold = true;
                 }
             }
             state.setText(mark);
             state.setVisibility(mark.length() == 0 ? View.GONE : View.VISIBLE);
             state.setAlpha(alpha);
+            state.setTypeface(Typeface.DEFAULT, bold ? Typeface.BOLD : Typeface.NORMAL);
             if (m.state == MailMessage.ST_FAILED) {
                 state.setTextColor(0xFFFF5252);
             } else {

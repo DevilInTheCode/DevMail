@@ -1237,7 +1237,7 @@ public final class MailService {
         if (folderKind == FOLDER_INBOX && !outgoing && !fromSelf
                 && deliveryRequestFor.length() > 0
                 && groupHeader.length() == 0 && chatKey != null && enc
-                && peerEmail.length() > 0 && deliveryReceiptsEnabled(ctx)) {
+                && peerEmail.length() > 0 && receiptsEnabled(ctx, db, msgThread)) {
             final Account fa = a;
             final String fTo = peerEmail;
             final String fThread = msgThread;
@@ -1435,7 +1435,7 @@ public final class MailService {
                                                final long accountId, final String threadKey) {
         if (threadKey == null || threadKey.length() == 0) return;
         if (threadKey.indexOf("|group:") >= 0) return;
-        if (!readReceiptsEnabled(ctx)) return;
+        if (!receiptsEnabled(ctx, db, threadKey)) return;
         final List<MailMessage> pending = db.pendingReadReceipts(threadKey);
         if (pending.isEmpty()) return;
         final Account a = db.account(accountId);
@@ -2078,15 +2078,21 @@ public final class MailService {
                 .getBoolean("del_sent", false);
     }
 
-    /** Присылать ли техническое подтверждение доставки в личных шифрованных чатах. */
-    private static boolean deliveryReceiptsEnabled(Context ctx) {
-        return ctx != null && ctx.getSharedPreferences("ui", Context.MODE_PRIVATE)
-                .getBoolean("receipts", true);
-    }
-
-    /** Присылать ли отчёт о прочтении в личных шифрованных чатах. */
-    private static boolean readReceiptsEnabled(Context ctx) {
-        return ctx != null && ctx.getSharedPreferences("ui", Context.MODE_PRIVATE)
+    /**
+     * Присылать ли отчёты о доставке/прочтении в личном шифрованном чате.
+     * Общий переключатель можно переопределить для конкретного контакта.
+     */
+    private static boolean receiptsEnabled(Context ctx, Db db, String threadKey) {
+        if (ctx == null) return false;
+        try {
+            if (db != null && threadKey != null && threadKey.length() > 0
+                    && threadKey.indexOf("|group:") < 0
+                    && db.isAlwaysReceipts(threadKey)) {
+                return true;
+            }
+        } catch (Throwable ignored) {
+        }
+        return ctx.getSharedPreferences("ui", Context.MODE_PRIVATE)
                 .getBoolean("receipts", true);
     }
 

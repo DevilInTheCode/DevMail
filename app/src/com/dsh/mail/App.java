@@ -1,9 +1,11 @@
 package com.dsh.mail;
 
+import android.app.Activity;
 import android.app.Application;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
+import android.os.Bundle;
 
 import java.io.File;
 import java.io.FileInputStream;
@@ -30,6 +32,18 @@ public class App extends Application {
         L.init(this);
         migrateReceiptSettings();
         installHandler();
+        // Пока хоть один экран приложения открыт, держим живое IMAP-соединение
+        // независимо от фоновой настройки аккаунта. Так диалоги и галочки
+        // обновляются сразу, даже если выбран ручной режим проверки.
+        registerActivityLifecycleCallbacks(new ActivityLifecycleCallbacks() {
+            @Override public void onActivityCreated(Activity a, Bundle b) { }
+            @Override public void onActivityStarted(Activity a) { LiveSync.acquire(a); }
+            @Override public void onActivityResumed(Activity a) { }
+            @Override public void onActivityPaused(Activity a) { }
+            @Override public void onActivityStopped(Activity a) { LiveSync.release(); }
+            @Override public void onActivitySaveInstanceState(Activity a, Bundle b) { }
+            @Override public void onActivityDestroyed(Activity a) { }
+        });
         // Чистим старые сырые групповые конверты, попавшие в базу до 6.8.
         // Делаем это в фоне, чтобы не тормозить запуск.
         new Thread(() -> {

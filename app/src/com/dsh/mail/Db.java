@@ -15,7 +15,7 @@ import java.util.Map;
 public class Db extends SQLiteOpenHelper {
 
     private static final String NAME = "mail.db";
-    private static final int VERSION = 23;
+    private static final int VERSION = 24;
 
     private final Context appCtx;
 
@@ -46,7 +46,7 @@ public class Db extends SQLiteOpenHelper {
                 + " peer_name TEXT, account_id INTEGER, ts INTEGER)");
         d.execSQL("CREATE TABLE chat_names (thread_key TEXT PRIMARY KEY, name TEXT, bg TEXT)");
         d.execSQL("CREATE TABLE chat_flags (thread_key TEXT PRIMARY KEY, pinned INTEGER DEFAULT 0, muted INTEGER DEFAULT 0,"
-                + " blocked INTEGER DEFAULT 0, accepted INTEGER DEFAULT 0)");
+                + " blocked INTEGER DEFAULT 0, accepted INTEGER DEFAULT 0, always_receipts INTEGER DEFAULT 0)");
         d.execSQL("CREATE TABLE attachments (id INTEGER PRIMARY KEY AUTOINCREMENT, message_id INTEGER,"
                 + " part INTEGER, name TEXT, mime TEXT, size INTEGER, path TEXT,"
                 + " state INTEGER DEFAULT 0, width INTEGER DEFAULT 0, height INTEGER DEFAULT 0,"
@@ -95,6 +95,12 @@ public class Db extends SQLiteOpenHelper {
             }
             try {
                 d.execSQL("ALTER TABLE messages ADD COLUMN read_req INTEGER DEFAULT 0");
+            } catch (Exception ignored) {
+            }
+        }
+        if (oldV < 24) {
+            try {
+                d.execSQL("ALTER TABLE chat_flags ADD COLUMN always_receipts INTEGER DEFAULT 0");
             } catch (Exception ignored) {
             }
         }
@@ -2056,6 +2062,15 @@ public class Db extends SQLiteOpenHelper {
                 new Object[]{key});
         getWritableDatabase().execSQL("UPDATE chat_flags SET muted=? WHERE thread_key=?",
                 new Object[]{on ? 1 : 0, key});
+    }
+
+    /** Для этого контакта всегда отправлять отчёты о доставке и прочтении. */
+    public boolean isAlwaysReceipts(String key) {
+        return flag(key, "always_receipts");
+    }
+
+    public void setAlwaysReceipts(String key, boolean on) {
+        setFlag(key, "always_receipts", on);
     }
 
     private void setFlag(String key, String col, boolean on) {

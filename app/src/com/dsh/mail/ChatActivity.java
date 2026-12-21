@@ -500,6 +500,7 @@ public class ChatActivity extends Activity {
         final boolean pinned = db.isPinned(threadKey);
         final boolean muted = db.isMuted(threadKey);
         final boolean blocked = db.isBlocked(threadKey);
+        final boolean alwaysReceipts = !groupChat && db.isAlwaysReceipts(threadKey);
         final List<String> items = new ArrayList<String>();
         final List<String> actions = new ArrayList<String>();
         if (groupChat) {
@@ -517,6 +518,8 @@ public class ChatActivity extends Activity {
         items.add(L.t("Убрать фон"));
         actions.add("clearbg");
         if (!groupChat) {
+            items.add(L.t("Всегда отчёты о прочтении") + (alwaysReceipts ? " ✓" : ""));
+            actions.add("always_receipts");
             items.add(blocked ? L.t("Разблокировать") : L.t("Заблокировать"));
             actions.add("block");
         }
@@ -553,6 +556,14 @@ public class ChatActivity extends Activity {
                         pickBg();
                     } else if ("clearbg".equals(act)) {
                         clearBg();
+                    } else if ("always_receipts".equals(act)) {
+                        db.setAlwaysReceipts(threadKey, !alwaysReceipts);
+                        if (!alwaysReceipts) {
+                            MailService.sendPendingReadReceipts(this, db, accountId, threadKey);
+                        }
+                        Toast.makeText(this, L.t(!alwaysReceipts
+                                ? "Отчёты для этого контакта включены"
+                                : "Отчёты для этого контакта выключены"), Toast.LENGTH_SHORT).show();
                     } else if ("block".equals(act)) {
                         if (blocked) {
                             db.setBlocked(threadKey, false);
@@ -1164,13 +1175,11 @@ public class ChatActivity extends Activity {
     @Override
     protected void onStart() {
         super.onStart();
-        LiveSync.acquire(this);
     }
 
     @Override
     protected void onStop() {
         super.onStop();
-        LiveSync.release();
         if (videoRecorder != null) {
             videoRecorder.cancel();
             videoRecorder = null;
