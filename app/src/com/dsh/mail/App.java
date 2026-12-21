@@ -32,9 +32,9 @@ public class App extends Application {
         L.init(this);
         migrateReceiptSettings();
         installHandler();
-        // Пока хоть один экран приложения открыт, держим живое IMAP-соединение
-        // независимо от фоновой настройки аккаунта. Так диалоги и галочки
-        // обновляются сразу, даже если выбран ручной режим проверки.
+        // Поднимаем живое IMAP-соединение при старте любого экрана. Дальше оно
+        // живёт, пока жив процесс приложения, даже если экран свернули: после
+        // убийства процесса остаётся только плановая проверка по настройке.
         registerActivityLifecycleCallbacks(new ActivityLifecycleCallbacks() {
             @Override public void onActivityCreated(Activity a, Bundle b) { }
             @Override public void onActivityStarted(Activity a) { LiveSync.acquire(a); }

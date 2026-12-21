@@ -18,16 +18,16 @@ import com.sun.mail.imap.IMAPStore;
 /**
  * «Живое» соединение с почтой.
  *
- * Пока приложение открыто — держим один IMAP-сеанс на аккаунт и спрашиваем
- * сервер только про новые UID (опрос раз в 3 секунды). В фоне темп берётся из
- * настройки аккаунта: «мгновенно» — раз в 30 секунд, «каждые N минут» — раз в
- * N минут, «только вручную» — в фоне соединение не держим.
+ * Пока процесс приложения жив — держим один IMAP-сеанс на аккаунт и спрашиваем
+ * сервер только про новые UID (опрос раз в 3 секунды), независимо от того,
+ * открыт ли экран. Когда система убьёт процесс, остаётся только периодическая
+ * проверка SyncJobService по интервалу из настроек аккаунта.
  *
  * Если сервер умеет IMAP IDLE — вместо опроса ждём команду сервера: письмо
- * приходит мгновенно (и в фоне тоже). Серверам без IDLE оставляем опрос.
+ * приходит мгновенно. Серверам без IDLE оставляем опрос.
  *
- * Дополнительно раз в 2 минуты (в фоне — раз в 10) делаем обычную синхронизацию:
- * это страховка, если сервер не отдаёт новые UID так, как мы ждём.
+ * Дополнительно раз в 2 минуты делаем обычную синхронизацию: это страховка,
+ * если сервер не отдаёт новые UID так, как мы ждём.
  */
 public final class LiveSync {
 
@@ -40,7 +40,6 @@ public final class LiveSync {
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static Listener listener;
     private static volatile int fgRefs;
-    private static boolean background;
 
     private final Context ctx;
     private final Account acc;
@@ -63,18 +62,9 @@ public final class LiveSync {
 
     public static synchronized void release() {
         if (fgRefs > 0) fgRefs--;
-        if (fgRefs == 0 && !background) stopPool();
-    }
-
-    /** Фоновый сервис: держим соединение и после сворачивания приложения. */
-    public static synchronized void startBackground(Context c) {
-        background = true;
-        startPool(c);
-    }
-
-    public static synchronized void stopBackground() {
-        background = false;
-        if (fgRefs == 0) stopPool();
+        // Потоки не останавливаем: пока процесс жив, живое соединение должно
+        // работать и после сворачивания приложения. При убийстве процесса
+        // Android сам завершит потоки, дальше работает только JobScheduler.
     }
 
     /** Разбудить потоки и проверить почту прямо сейчас (открыли чат, нажали «Проверить»). */
@@ -142,12 +132,6 @@ public final class LiveSync {
     private void loop() {
         Db db = new Db(ctx);
         while (running) {
-            // «Только вручную»: в фоне этому аккаунту соединение не нужно.
-            if (fgRefs == 0 && acc.checkMin == 0) {
-                sleep(15000);
-                continue;
-            }
-
             Store store = null;
             Folder folder = null;
             try {
@@ -168,8 +152,6 @@ public final class LiveSync {
                         + (useIdle ? "IMAP IDLE" : L.t("опрос")) + ", UID " + last);
 
                 while (running) {
-                    if (fgRefs == 0 && acc.checkMin == 0) break;
-
                     long now = System.currentTimeMillis();
                     if (lastFull == 0 || now - lastFull > fullSyncEvery()) {
                         lastFull = now;
@@ -273,16 +255,13 @@ public final class LiveSync {
         }
     }
 
-    /** Пауза между проверками: открытое приложение — 3 с, фон — из настроек аккаунта. */
+    /** Пауза между проверками, пока процесс жив, — всегда реальное время. */
     private long interval() {
-        if (fgRefs > 0) return 3000;
-        if (acc.checkMin < 0) return 30000;
-        if (acc.checkMin > 0) return Math.max(30000, acc.checkMin * 60000L);
-        return 300000;
+        return 3000;
     }
 
     private long fullSyncEvery() {
-        return fgRefs > 0 ? 120000 : 600000;
+        return 120000;
     }
 
     private void announce(int added) {

@@ -23,7 +23,11 @@ public final class Schedule {
             List<Account> accs = db.accounts();
             int min = Integer.MAX_VALUE;
             for (Account a : accs) {
-                if (a.checkMin > 0) min = Math.min(min, a.checkMin);
+                // Пока процесс жив, соединение и так постоянное. После того как
+                // система его убьёт, «мгновенно» превращается в самый частый
+                // доступный JobScheduler период — 15 минут.
+                int m = a.checkMin < 0 ? 15 : a.checkMin;
+                if (m > 0) min = Math.min(min, m);
             }
             if (min == Integer.MAX_VALUE) return;
             int period = Math.max(15, min);

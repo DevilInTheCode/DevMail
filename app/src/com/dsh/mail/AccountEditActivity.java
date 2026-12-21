@@ -207,7 +207,6 @@ public class AccountEditActivity extends Activity {
             return;
         }
         Schedule.reschedule(this);
-        LiveService.apply(this);
         Toast.makeText(this, L.t("Сохранено"), Toast.LENGTH_SHORT).show();
         finish();
     }
