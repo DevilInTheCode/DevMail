@@ -3792,7 +3792,7 @@ public class ChatActivity extends Activity {
             String n = first.getName();
             if (n.length() > 0 && s.endsWith(" " + n)) {
                 String prefix = s.substring(0, s.length() - n.length() - 1).trim();
-                if (prefix.length() > 0 && prefix.length() <= 4) return true;
+                if (prefix.equals(fileEmoji(first)) || prefix.equals("📤")) return true;
             }
         }
         return false;
