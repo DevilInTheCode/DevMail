@@ -187,7 +187,7 @@ public final class LiveSync {
                         lastFull = now;
                         try {
                             MailService.SyncResult r = MailService.syncAccount(ctx, db, acc, true);
-                            if (r.added > 0 || r.repaired > 0) announce(r.added);
+                            if (r.added > 0 || r.repaired > 0 || r.changed > 0) announce(r.added);
                             long got = db.maxUid(acc.id, folderName);
                             if (got > last) last = got;
                         } catch (Throwable e) {
@@ -212,7 +212,7 @@ public final class LiveSync {
                         last = max > last ? max : last + 1;
                         try {
                             MailService.SyncResult r = MailService.syncAccount(ctx, db, acc, true);
-                            if (r.added > 0 || r.repaired > 0) announce(r.added);
+                            if (r.added > 0 || r.repaired > 0 || r.changed > 0) announce(r.added);
                             long got = db.maxUid(acc.id, folderName);
                             if (got > last) last = got;
                         } catch (Throwable e) {

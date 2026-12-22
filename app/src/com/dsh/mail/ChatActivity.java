@@ -487,11 +487,15 @@ public class ChatActivity extends Activity {
 
     /** Убираем письма из чата, но сам диалог оставляем в списке пустым. */
     private void confirmClearChat() {
+        final boolean[] remoteClear = new boolean[]{false};
         new AlertDialog.Builder(this)
                 .setTitle(L.t("Очистить диалог?"))
                 .setMessage(L.t("Сообщения этого диалога будут удалены на этом телефоне. Чат останется в списке, новые письма появятся здесь же."))
+                .setMultiChoiceItems(new String[]{L.t("Очистить у собеседника")},
+                        new boolean[]{false}, (d, which, checked) -> remoteClear[0] = checked)
                 .setNegativeButton(L.t("Отмена"), null)
                 .setPositiveButton(L.t("Очистить"), (d, w) -> {
+                    final boolean askPeer = remoteClear[0];
                     drafts().edit().remove(threadKey).apply();
                     input.setText("");
                     pendingAttach.clear();
@@ -501,8 +505,48 @@ public class ChatActivity extends Activity {
                     Toast.makeText(this, L.t("Диалог очищен"), Toast.LENGTH_SHORT).show();
                     adapter.setSearchNeedle(null);
                     load();
+                    if (askPeer) sendClearForPeer();
                 })
                 .show();
+    }
+
+    /** Отправляет короткий запрос на очистку всего диалога у собеседника. */
+    private void sendClearForPeer() {
+        final Account a = currentAccount();
+        if (a == null) {
+            Toast.makeText(this, L.t("Нет аккаунта"), Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final MailGroup g = groupChat ? db.group(threadKey) : null;
+        if (groupChat && g == null) {
+            Toast.makeText(this, L.t("Групповой чат не настроен"), Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final String to = groupChat ? GroupChat.join(GroupChat.recipients(db, a, g)) : peerEmail;
+        if (to == null || to.trim().length() == 0) {
+            Toast.makeText(this, L.t("Нет адреса получателя"), Toast.LENGTH_SHORT).show();
+            return;
+        }
+        LiveSync.hurry(this, accountId);
+        new Thread(() -> {
+            try {
+                if (g != null) {
+                    MailService.sendClearFor(ChatActivity.this, db, a, to,
+                            1, threadKey, g.groupId);
+                } else {
+                    MailService.sendClearFor(ChatActivity.this, db, a, to,
+                            1, threadKey, null);
+                }
+                ui.post(() -> Toast.makeText(ChatActivity.this,
+                        L.t("Запрос на очистку отправлен"), Toast.LENGTH_SHORT).show());
+            } catch (final Throwable e) {
+                db.log(L.t("Очистка у собеседника"),
+                        L.t("Не удалось отправить запрос на очистку: ") + e);
+                ui.post(() -> Toast.makeText(ChatActivity.this,
+                        L.t("Не удалось отправить запрос на очистку"),
+                        Toast.LENGTH_LONG).show());
+            }
+        }).start();
     }
 
     private void showChatMenu() {

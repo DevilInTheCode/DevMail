@@ -569,6 +569,11 @@ public final class L {
         DICT.put("Удаление у собеседника", "Delete for the other person");
         DICT.put("Не удалось отправить запрос на удаление: ", "Could not send delete request: ");
         DICT.put("Не удалось отправить запрос на удаление", "Could not send delete request");
+        DICT.put("Очистить у собеседника", "Clear for the other person");
+        DICT.put("Запрос на очистку отправлен", "Clear request sent");
+        DICT.put("Очистка у собеседника", "Clear for the other person");
+        DICT.put("Не удалось отправить запрос на очистку: ", "Could not send clear request: ");
+        DICT.put("Не удалось отправить запрос на очистку", "Could not send clear request");
         DICT.put("Сообщить", "Report");
         DICT.put("Код скопирован. Сообщите о проблеме по ссылке.",
                 "The code has been copied. Report the problem using the link.");

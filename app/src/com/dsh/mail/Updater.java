@@ -3,7 +3,6 @@ package com.dsh.mail;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
-import android.content.SharedPreferences;
 import android.net.Uri;
 import android.widget.Toast;
 
@@ -21,17 +20,14 @@ import java.nio.charset.StandardCharsets;
  *
  * Спрашиваем releases/latest у репозитория DevMail, сравниваем tag_name
  * («4.3») с версией приложения. Если новее — предлагаем скачать APK
- * с той же страницы релиза. При запуске проверка тихая и не чаще раза
- * в 12 часов, из настроек — по кнопке и с сообщением, если всё свежее.
+ * с той же страницы релиза. При каждом запуске проверка тихая: без
+ * сообщений об отсутствии обновлений и об ошибках, но найденную версию
+ * сразу предлагаем скачать. Из настроек — по кнопке и с сообщениями.
  */
 final class Updater {
 
     private static final String API =
             "https://api.github.com/repos/DevilInTheCode/DevMail/releases/latest";
-    private static final String PREFS = "updates";
-    private static final long CHECK_EVERY_MS = 12L * 60 * 60 * 1000;
-    private static final long OFFER_EVERY_MS = 24L * 60 * 60 * 1000;
-
     private static volatile boolean busy;
 
     private Updater() {
@@ -44,11 +40,8 @@ final class Updater {
         return slash >= 0 ? raw.substring(slash + 1) : raw;
     }
 
-    /** Тихая проверка при запуске (не чаще раза в 12 часов). */
+    /** Тихая проверка при каждом запуске: новая версия сразу предлагается. */
     static void checkOnLaunch(Activity act) {
-        SharedPreferences p = act.getSharedPreferences(PREFS, Activity.MODE_PRIVATE);
-        long last = p.getLong("checked", 0);
-        if (System.currentTimeMillis() - last < CHECK_EVERY_MS) return;
         check(act, true);
     }
 
@@ -93,8 +86,6 @@ final class Updater {
             act.runOnUiThread(() -> {
                 busy = false;
                 if (act.isFinishing()) return;
-                act.getSharedPreferences(PREFS, Activity.MODE_PRIVATE).edit()
-                        .putLong("checked", System.currentTimeMillis()).apply();
                 if (fError != null) {
                     if (!silent) {
                         Toast.makeText(act, L.t("Не удалось проверить обновления: ") + fError,
@@ -109,15 +100,6 @@ final class Updater {
                     }
                     return;
                 }
-                SharedPreferences p = act.getSharedPreferences(PREFS, Activity.MODE_PRIVATE);
-                if (silent) {
-                    String offered = p.getString("offered", "");
-                    long when = p.getLong("offered_at", 0);
-                    if (fVersion.equals(offered)
-                            && System.currentTimeMillis() - when < OFFER_EVERY_MS) return;
-                }
-                p.edit().putString("offered", fVersion)
-                        .putLong("offered_at", System.currentTimeMillis()).apply();
                 show(act, fVersion, fApk == null ? fPage : fApk, fNotes);
             });
         }, "update-check").start();
