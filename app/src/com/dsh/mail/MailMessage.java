@@ -17,6 +17,10 @@ public class MailMessage {
     public long readAt;
     /** Входящее письмо просит прислать отчёт о прочтении. */
     public boolean readRequested;
+    /** Время последнего изменения отправленного сообщения (0 — не менялось). */
+    public long editedAt;
+    /** Сообщение запрошено удалить у собеседника; пузырь рисуем полупрозрачным. */
+    public boolean deletedForPeer;
     public long id;
     public long accountId;
     public String folder = "";

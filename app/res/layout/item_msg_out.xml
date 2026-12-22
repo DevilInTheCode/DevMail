@@ -124,6 +124,15 @@
                     android:visibility="gone" />
 
                 <TextView
+                    android:id="@+id/editedMark"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginRight="4dp"
+                    android:textSize="10sp"
+                    android:textColor="?attr/c_text2"
+                    android:visibility="gone" />
+
+                <TextView
                     android:id="@+id/meta"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"

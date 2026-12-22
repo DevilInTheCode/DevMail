@@ -15,7 +15,7 @@ import java.util.Map;
 public class Db extends SQLiteOpenHelper {
 
     private static final String NAME = "mail.db";
-    private static final int VERSION = 24;
+    private static final int VERSION = 25;
 
     private final Context appCtx;
 
@@ -36,7 +36,8 @@ public class Db extends SQLiteOpenHelper {
                 + " outgoing INTEGER DEFAULT 0, raw_path TEXT, has_attach INTEGER DEFAULT 0, msgid TEXT,"
                 + " quote_author TEXT, quote_text TEXT, state INTEGER DEFAULT 0, html TEXT,"
                 + " enc INTEGER DEFAULT 0, enc_raw TEXT, delivered_at INTEGER DEFAULT 0,"
-                + " read_at INTEGER DEFAULT 0, read_req INTEGER DEFAULT 0)");
+                + " read_at INTEGER DEFAULT 0, read_req INTEGER DEFAULT 0,"
+                + " edited_at INTEGER DEFAULT 0, deleted_for_peer INTEGER DEFAULT 0)");
         d.execSQL("CREATE UNIQUE INDEX idx_msg ON messages(account_id, folder, uid)");
         d.execSQL("CREATE INDEX idx_thread ON messages(thread_key)");
         d.execSQL("CREATE UNIQUE INDEX idx_msgid ON messages(account_id, msgid)");
@@ -101,6 +102,16 @@ public class Db extends SQLiteOpenHelper {
         if (oldV < 24) {
             try {
                 d.execSQL("ALTER TABLE chat_flags ADD COLUMN always_receipts INTEGER DEFAULT 0");
+            } catch (Exception ignored) {
+            }
+        }
+        if (oldV < 25) {
+            try {
+                d.execSQL("ALTER TABLE messages ADD COLUMN edited_at INTEGER DEFAULT 0");
+            } catch (Exception ignored) {
+            }
+            try {
+                d.execSQL("ALTER TABLE messages ADD COLUMN deleted_for_peer INTEGER DEFAULT 0");
             } catch (Exception ignored) {
             }
         }
@@ -623,6 +634,8 @@ public class Db extends SQLiteOpenHelper {
         v.put("delivered_at", m.deliveredAt);
         v.put("read_at", m.readAt);
         v.put("read_req", m.readRequested ? 1 : 0);
+        v.put("edited_at", m.editedAt);
+        v.put("deleted_for_peer", m.deletedForPeer ? 1 : 0);
         v.put("html", m.html);
         v.put("enc", m.enc ? 1 : 0);
         if (m.encRaw != null && m.encRaw.length() > 0) v.put("enc_raw", m.encRaw);
@@ -726,7 +739,7 @@ public class Db extends SQLiteOpenHelper {
         Cursor c = getReadableDatabase().rawQuery(
                 "SELECT id,account_id,folder,uid,thread_key,peer_name,peer_email,subject,date,snippet,"
                         + "body,seen,outgoing,raw_path,has_attach,quote_author,quote_text,state,html,enc,msgid,"
-                        + "delivered_at,read_at,read_req"
+                        + "delivered_at,read_at,read_req,edited_at,deleted_for_peer"
                         + " FROM messages WHERE thread_key=? ORDER BY date ASC, id ASC",
                 new String[]{key});
         try {
@@ -741,7 +754,7 @@ public class Db extends SQLiteOpenHelper {
         Cursor c = getReadableDatabase().rawQuery(
                 "SELECT id,account_id,folder,uid,thread_key,peer_name,peer_email,subject,date,snippet,"
                         + "body,seen,outgoing,raw_path,has_attach,quote_author,quote_text,state,html,enc,msgid,"
-                        + "delivered_at,read_at,read_req"
+                        + "delivered_at,read_at,read_req,edited_at,deleted_for_peer"
                         + " FROM messages WHERE id=?",
                 new String[]{String.valueOf(id)});
         try {
@@ -785,6 +798,8 @@ public class Db extends SQLiteOpenHelper {
         m.deliveredAt = c.getLong(21);
         m.readAt = c.getLong(22);
         m.readRequested = c.getInt(23) == 1;
+        m.editedAt = c.getLong(24);
+        m.deletedForPeer = c.getInt(25) == 1;
         return m;
     }
 
@@ -2434,6 +2449,48 @@ public class Db extends SQLiteOpenHelper {
         getWritableDatabase().update("messages", v, "id=?", new String[]{String.valueOf(id)});
     }
 
+    /** Отправленное сообщение изменили: заменяем текст, подпись и вложения. */
+    public void markEdited(long id, String body, String snippet, boolean hasAttach, long editedAt) {
+        ContentValues v = new ContentValues();
+        v.put("body", body == null ? "" : body);
+        v.put("snippet", snippet == null ? "" : snippet);
+        v.put("has_attach", hasAttach ? 1 : 0);
+        v.put("edited_at", editedAt > 0 ? editedAt : System.currentTimeMillis());
+        try {
+            getWritableDatabase().update("messages", v, "id=?",
+                    new String[]{String.valueOf(id)});
+        } catch (Exception ignored) {
+        }
+    }
+
+    /** Запрос на удаление у собеседника отправлен. */
+    public void markDeletedForPeer(long id) {
+        ContentValues v = new ContentValues();
+        v.put("deleted_for_peer", 1);
+        try {
+            getWritableDatabase().update("messages", v, "id=?",
+                    new String[]{String.valueOf(id)});
+        } catch (Exception ignored) {
+        }
+    }
+
+    /** Ищет сообщение по Message-ID в конкретном диалоге (для обработки изм./удаления). */
+    public MailMessage messageByMsgid(String threadKey, String msgid) {
+        if (threadKey == null || msgid == null || msgid.trim().length() == 0) return null;
+        Cursor c = getReadableDatabase().rawQuery(
+                "SELECT id,account_id,folder,uid,thread_key,peer_name,peer_email,subject,date,snippet,"
+                        + "body,seen,outgoing,raw_path,has_attach,quote_author,quote_text,state,html,enc,msgid,"
+                        + "delivered_at,read_at,read_req,edited_at,deleted_for_peer"
+                        + " FROM messages WHERE thread_key=? AND msgid=? LIMIT 1",
+                new String[]{threadKey, msgid.trim()});
+        try {
+            if (c.moveToFirst()) return readMessage(c);
+        } finally {
+            c.close();
+        }
+        return null;
+    }
+
     /** Отправка завершилась: проставляем Message-ID и статус «отправлено». */
     public void finishSend(long id, String msgid, int state) {
         ContentValues v = new ContentValues();
@@ -2503,7 +2560,7 @@ public class Db extends SQLiteOpenHelper {
         Cursor c = getReadableDatabase().rawQuery(
                 "SELECT id,account_id,folder,uid,thread_key,peer_name,peer_email,subject,date,snippet,"
                         + "body,seen,outgoing,raw_path,has_attach,quote_author,quote_text,state,html,enc,msgid,"
-                        + "delivered_at,read_at,read_req"
+                        + "delivered_at,read_at,read_req,edited_at,deleted_for_peer"
                         + " FROM messages WHERE thread_key=? AND outgoing=0 AND enc=1"
                         + " AND read_req=1 AND msgid IS NOT NULL AND msgid<>''"
                         + " ORDER BY date ASC",

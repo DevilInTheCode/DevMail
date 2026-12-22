@@ -930,6 +930,72 @@ public final class MailService {
             }
         }
 
+        // Служебные запросы отправителя: удалить или изменить ранее отправленное
+        // сообщение. Идентификатор цели приходит в заголовке, а новое тело и
+        // вложения — в зашифрованном письме. Само служебное письмо не показываем.
+        String deleteFor = hdr(src, "X-DevMail-Delete-For").trim();
+        String editFor = hdr(src, "X-DevMail-Edit-For").trim();
+        if (deleteFor.length() > 0 || editFor.length() > 0) {
+            boolean keepRaw = false;
+            boolean secured = enc && decryptedOk && chatKey != null;
+            // Личный диалог без сквозного шифрования тоже поддерживаем: тогда
+            // служебное письмо открытое, а защита — совпадение адреса автора.
+            boolean plainDirect = groupHeader.length() == 0 && !db.encEnabled(msgThread);
+            boolean applicable = !outgoing && (secured || plainDirect)
+                    && peerEmail.length() > 0;
+            if (applicable && groupHeader.length() > 0) {
+                MailGroup svcGroup = db.group(msgThread);
+                applicable = secured && svcGroup != null && db.isGroupMember(msgThread, peerEmail);
+            }
+            if (applicable) {
+                final String targetId = deleteFor.length() > 0 ? deleteFor : editFor;
+                MailMessage target = db.messageByMsgid(msgThread, targetId);
+                // Изменять/удалять можно только входящее сообщение этого же
+                // отправителя. Чужое сообщение или сообщение из другого чата
+                // служебный запрос не тронет.
+                if (target != null && !target.outgoing
+                        && peerEmail.equalsIgnoreCase(target.peerEmail == null ? "" : target.peerEmail)) {
+                    if (deleteFor.length() > 0) {
+                        db.deleteMessage(target.id);
+                    } else {
+                        String sn = body.replace('\n', ' ').replace('\r', ' ')
+                                .replaceAll("\\s+", " ").trim();
+                        if (sn.length() == 0 && voiceOnly(atts)) {
+                            sn = "🎤 " + L.t("Голосовое сообщение");
+                        }
+                        if (sn.length() > 120) sn = sn.substring(0, 120) + "…";
+                        long editedAt = realSentTime(src);
+                        if (editedAt <= 0) editedAt = System.currentTimeMillis();
+                        db.markEdited(target.id, body, sn, !atts.isEmpty(), editedAt);
+                        db.deleteAttachmentsFor(target.id);
+                        if (!atts.isEmpty()) {
+                            // Новые вложения лежат в этом служебном письме. На время
+                            // загрузки подменяем raw_path, чтобы AttachStore взял части
+                            // именно из него; если всё скачалось, raw больше не нужен.
+                            if (rawPath != null) db.setRawPath(target.id, rawPath);
+                            target.rawPath = rawPath;
+                            for (AttachmentInfo ai : atts) {
+                                ai.messageId = target.id;
+                                db.addAttachment(ai);
+                            }
+                            boolean allAtt = AttachStore.autoFetch(ctx, db, target, target.id);
+                            if (!allAtt) {
+                                keepRaw = true;
+                            } else {
+                                db.setRawPath(target.id, null);
+                                target.rawPath = null;
+                            }
+                        }
+                    }
+                }
+            }
+            // Это техническое письмо: даже если обработать его не удалось,
+            // в чате и во «Входящих» оно не должно оставаться.
+            if (folderKind == FOLDER_INBOX) cleanupMail[0] = true;
+            if (raw != null && !keepRaw) raw.delete();
+            return true;
+        }
+
         // Групповые письма: заголовок Chat-Group-ID уже дал ветку группы.
         // Внутри шифрованного тела — состав, имя и текст/реакция.
         String groupQuoteAuthor = "";
@@ -1407,7 +1473,7 @@ public final class MailService {
                                             final String receiptFor) {
         try {
             sendInternal(ctx, db, a, to, "", "", null, "", "", 1, threadKey, null,
-                    key, mb, me, false, null, receiptFor, null);
+                    key, mb, me, false, null, receiptFor, null, null, null);
         } catch (Exception e) {
             Log.w(TAG, "delivery receipt: " + e);
             try {
@@ -1424,7 +1490,7 @@ public final class MailService {
                                         final String key, final String mb, final String me,
                                         final String receiptFor) throws Exception {
         sendInternal(ctx, db, a, to, "", "", null, "", "", 1, threadKey, null,
-                key, mb, me, false, null, null, receiptFor);
+                key, mb, me, false, null, null, receiptFor, null, null);
     }
 
     /**
@@ -1777,7 +1843,7 @@ public final class MailService {
     public static String send(Context ctx, Db db, Account a, String to, String subject, String body,
                               List<File> attach, String quoteAuthor, String quoteText, long localId) throws Exception {
         return sendInternal(ctx, db, a, to, subject, body, attach, quoteAuthor, quoteText,
-                localId, null, null, null, null, null, true, null, null, null);
+                localId, null, null, null, null, null, true, null, null, null, null, null);
     }
 
     /**
@@ -1798,7 +1864,25 @@ public final class MailService {
         if (!db.encEnabled(cryptThread)) db.setEncEnabled(cryptThread, true);
         String groupThread = cryptThread;
         return sendInternal(ctx, db, a, to, subject, body, attach, "", "", localId,
-                groupThread, groupId, null, null, null, true, null, null, null);
+                groupThread, groupId, null, null, null, true, null, null, null, null, null);
+    }
+
+    /** Служебное письмо: просим собеседника удалить сообщение с указанным Message-ID. */
+    public static String sendDeleteFor(Context ctx, Db db, Account a, String to,
+                                       String targetMsgid, long localId, String cryptThread,
+                                       String groupId) throws Exception {
+        return sendInternal(ctx, db, a, to, "", "", null, "", "", localId,
+                cryptThread, groupId, null, null, null, false, null, null, null,
+                targetMsgid, null);
+    }
+
+    /** Служебное письмо с новой версией отправленного сообщения и его вложениями. */
+    public static String sendEditFor(Context ctx, Db db, Account a, String to, String body,
+                                     List<File> attach, long localId, String cryptThread,
+                                     String groupId, String targetMsgid) throws Exception {
+        return sendInternal(ctx, db, a, to, "", body, attach, "", "", localId,
+                cryptThread, groupId, null, null, null, false, null, null, null,
+                null, targetMsgid);
     }
 
     /**
@@ -1816,7 +1900,7 @@ public final class MailService {
                               String key, String mb, String me, String maskHeader) throws Exception {
         if (key == null || !E2E.validKey(key)) throw new Exception(L.t("Нет ключа"));
         return sendInternal(ctx, db, a, to, "", body, null, "", "", 1, null, null,
-                key, mb, me, false, maskHeader, null, null);
+                key, mb, me, false, maskHeader, null, null, null, null);
     }
 
     private static String sendInternal(Context ctx, Db db, Account a, String to, String subject,
@@ -1825,7 +1909,8 @@ public final class MailService {
                                        String groupId, String overrideKey, String overrideMb,
                                        String overrideMe, boolean requestDelivery,
                                        String maskHeader, String deliveryReceipt,
-                                       String readReceipt) throws Exception {
+                                       String readReceipt, String deleteFor,
+                                       String editFor) throws Exception {
         List<File> files = attach == null ? new ArrayList<File>() : attach;
         if (a.smtpHost == null || a.smtpHost.trim().isEmpty()) throw new Exception(L.t("не задан SMTP-сервер"));
         String text = body == null ? "" : body;
@@ -1979,6 +2064,12 @@ public final class MailService {
         if (readReceipt != null && readReceipt.length() > 0) {
             m.setHeader("X-DevMail-Read-Receipt", readReceipt);
         }
+        if (deleteFor != null && deleteFor.length() > 0) {
+            m.setHeader("X-DevMail-Delete-For", deleteFor);
+        }
+        if (editFor != null && editFor.length() > 0) {
+            m.setHeader("X-DevMail-Edit-For", editFor);
+        }
 
         if (!wireFiles.isEmpty()) {
             MimeBodyPart textPart = new MimeBodyPart();
@@ -2051,7 +2142,9 @@ public final class MailService {
         if (deleteSentEnabled(ctx) || (groupId != null && groupId.length() > 0)
                 || (enc && AttachStore.cleanupEncrypted(ctx))
                 || (deliveryReceipt != null && deliveryReceipt.length() > 0)
-                || (readReceipt != null && readReceipt.length() > 0)) {
+                || (readReceipt != null && readReceipt.length() > 0)
+                || (deleteFor != null && deleteFor.length() > 0)
+                || (editFor != null && editFor.length() > 0)) {
             try {
                 deleteSentFromServer(a, msgid);
                 db.log(L.t("Отправленные"), L.t("Копия удалена с сервера: ") + msgid);

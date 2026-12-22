@@ -554,6 +554,21 @@ public final class L {
         DICT.put("Сначала добавьте аккаунт", "Add an account first");
         DICT.put("Проверить обновления", "Check for updates");
         DICT.put("Сообщить о проблеме", "Report a problem");
+        DICT.put("Передать привет", "Say hello");
+        DICT.put("Изменить", "Edit");
+        DICT.put("Редактирование", "Editing");
+        DICT.put("изм.", "ed.");
+        DICT.put("Сначала завершите редактирование", "Finish editing first");
+        DICT.put("Сообщение не может быть пустым", "Message cannot be empty");
+        DICT.put("Не удалось изменить сообщение", "Could not edit message");
+        DICT.put("Удалить у собеседника", "Delete for the other person");
+        DICT.put("Удалить у собеседника?", "Delete for the other person?");
+        DICT.put("Сообщение исчезнет у собеседника. У вас оно останется полупрозрачным.",
+                "The message will disappear for the other person. Yours will stay semi-transparent.");
+        DICT.put("Запрос на удаление отправлен", "Delete request sent");
+        DICT.put("Удаление у собеседника", "Delete for the other person");
+        DICT.put("Не удалось отправить запрос на удаление: ", "Could not send delete request: ");
+        DICT.put("Не удалось отправить запрос на удаление", "Could not send delete request");
         DICT.put("Сообщить", "Report");
         DICT.put("Код скопирован. Сообщите о проблеме по ссылке.",
                 "The code has been copied. Report the problem using the link.");

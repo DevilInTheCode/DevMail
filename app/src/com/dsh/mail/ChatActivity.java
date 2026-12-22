@@ -162,6 +162,12 @@ public class ChatActivity extends Activity {
     private String originalName;
     private TextView peerNameView;
     private MailMessage replyMsg;
+    /** Редактируемое отправленное сообщение (null — обычный набор). */
+    private MailMessage editMsg;
+    private boolean editSending;
+    private String editDraftText = "";
+    private final List<File> editDraftAttach = new ArrayList<File>();
+    private MailMessage editDraftReply;
     private View replyBar;
     private TextView replyAuthor;
     private TextView replyText;
@@ -371,7 +377,10 @@ public class ChatActivity extends Activity {
         replyBar = findViewById(R.id.replyBar);
         replyAuthor = (TextView) findViewById(R.id.replyAuthor);
         replyText = (TextView) findViewById(R.id.replyText);
-        findViewById(R.id.btnCancelReply).setOnClickListener(v -> clearReply());
+        findViewById(R.id.btnCancelReply).setOnClickListener(v -> {
+            if (editMsg != null) cancelEdit();
+            else clearReply();
+        });
 
         String draft = drafts().getString(threadKey, "");
         if (draft.length() > 0) input.setText(draft);
@@ -1190,6 +1199,7 @@ public class ChatActivity extends Activity {
 
     private void onLiveMail() {
         if (!isFinishing()) {
+            LiveSync.hurry(this, accountId);
             load();
             applyChatBg();
         }
@@ -1204,6 +1214,8 @@ public class ChatActivity extends Activity {
             return;
         }
         LiveSync.setListener(this::onLiveMail);
+        // Открытый диалог — активная переписка: минуту проверяем этот ящик чаще.
+        LiveSync.hurry(this, accountId);
         LiveSync.poke();
         load();
         applyChatBg();
@@ -3097,6 +3109,8 @@ public class ChatActivity extends Activity {
         super.onPause();
         saveScroll();
         if (debugChat) return;
+        // Пока идёт редактирование, не перезаписываем сохранённый черновик.
+        if (editMsg != null) return;
         String t = input.getText().toString();
         if (t.trim().isEmpty()) {
             drafts().edit().remove(threadKey).apply();
@@ -3111,6 +3125,7 @@ public class ChatActivity extends Activity {
     }
 
     private void startReply(MailMessage m) {
+        if (editMsg != null) cancelEdit();
         replyMsg = m;
         String who = m.outgoing ? L.t("Вы") : (m.peerName != null && m.peerName.length() > 0
                 ? m.peerName : m.peerEmail);
@@ -3156,6 +3171,10 @@ public class ChatActivity extends Activity {
         if (m.outgoing && (m.deliveredAt > 0 || m.readAt > 0)) {
             labels.add(L.t("Отчёт о прочтении")); ids.add(9);
         }
+        if (m.outgoing && m.msgid != null && m.msgid.length() > 0 && !m.deletedForPeer) {
+            labels.add(L.t("Изменить")); ids.add(10);
+            labels.add(L.t("Удалить у собеседника")); ids.add(11);
+        }
         labels.add(L.t("Удалить (локально)")); ids.add(4);
 
         new AlertDialog.Builder(this)
@@ -3193,6 +3212,12 @@ public class ChatActivity extends Activity {
                             break;
                         case 9:
                             showReceiptInfo(m);
+                            break;
+                        case 10:
+                            startEdit(m);
+                            break;
+                        case 11:
+                            confirmDeleteForPeer(m);
                             break;
                     }
                 })
@@ -3361,6 +3386,281 @@ public class ChatActivity extends Activity {
                 .show();
     }
 
+    /** Аккаунт текущего диалога — по ключу ветки, а не по extra из уведомления. */
+    private Account currentAccount() {
+        Account acc = null;
+        if (threadKey != null) {
+            int bar = threadKey.indexOf('|');
+            if (bar > 0) {
+                try {
+                    acc = db.account(Long.parseLong(threadKey.substring(0, bar)));
+                } catch (Exception ignored) {
+                }
+            }
+        }
+        if (acc == null) acc = db.account(accountId);
+        if (acc == null) {
+            List<Account> all = db.accounts();
+            if (!all.isEmpty()) acc = all.get(0);
+        }
+        return acc;
+    }
+
+    /** Вход в редактирование отправленного сообщения. */
+    private void startEdit(final MailMessage m) {
+        if (m == null || !m.outgoing || m.msgid == null || m.msgid.length() == 0) return;
+        if (editMsg != null) {
+            Toast.makeText(this, L.t("Сначала завершите редактирование"),
+                    Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final List<File> old = new ArrayList<File>();
+        List<AttachmentInfo> infos = db.attachments(m.id);
+        for (AttachmentInfo ai : infos) {
+            if (ai == null) continue;
+            if (ai.path == null || ai.path.length() == 0
+                    || !new File(ai.path).exists()) {
+                Toast.makeText(this, L.t("Вложение недоступно"), Toast.LENGTH_SHORT).show();
+                return;
+            }
+            old.add(new File(ai.path));
+        }
+        if (m.hasAttach && old.isEmpty()) {
+            Toast.makeText(this, L.t("Вложение недоступно"), Toast.LENGTH_SHORT).show();
+            return;
+        }
+        // Сохраняем текущий черновик, чтобы вернуть его после редактирования
+        // или отмены. Сам редактируемый текст и вложения занимают композер.
+        editDraftText = input.getText().toString();
+        editDraftAttach.clear();
+        editDraftAttach.addAll(pendingAttach);
+        editDraftReply = replyMsg;
+        pendingAttach.clear();
+        pendingAttach.addAll(old);
+        editMsg = m;
+        editSending = false;
+        clearReply();
+        input.setText(retryText(m, old));
+        input.setSelection(input.getText().length());
+        replyAuthor.setText(L.t("Редактирование"));
+        String preview = m.body == null ? "" : m.body.replace('\n', ' ').trim();
+        if (preview.length() > 140) preview = preview.substring(0, 140) + "…";
+        replyText.setText(preview);
+        replyBar.setVisibility(View.VISIBLE);
+        renderAttachList();
+        setAttachTint(!pendingAttach.isEmpty());
+        input.requestFocus();
+    }
+
+    private void cancelEdit() {
+        if (editMsg == null) return;
+        finishEdit(true);
+    }
+
+    /**
+     * Выход из редактирования. Черновик, который был в композере до входа,
+     * возвращается на место; текущие вложения редактируемого письма уже
+     * скопированы в базу, поэтому список просто очищаем.
+     */
+    private void finishEdit(boolean restoreDraft) {
+        editMsg = null;
+        editSending = false;
+        pendingAttach.clear();
+        if (restoreDraft) {
+            input.setText(editDraftText);
+            pendingAttach.addAll(editDraftAttach);
+            renderAttachList();
+            setAttachTint(!pendingAttach.isEmpty());
+            if (editDraftReply != null) startReply(editDraftReply);
+            else clearReply();
+        } else {
+            input.setText("");
+            renderAttachList();
+            setAttachTint(false);
+            clearReply();
+        }
+        editDraftAttach.clear();
+        editDraftText = "";
+        editDraftReply = null;
+    }
+
+    private void confirmDeleteForPeer(final MailMessage m) {
+        if (m == null || !m.outgoing || m.msgid == null || m.msgid.length() == 0) return;
+        new AlertDialog.Builder(this)
+                .setTitle(L.t("Удалить у собеседника?"))
+                .setMessage(L.t("Сообщение исчезнет у собеседника. У вас оно останется полупрозрачным."))
+                .setNegativeButton(L.t("Отмена"), null)
+                .setPositiveButton(L.t("Удалить"), (d, w) -> sendDeleteForPeer(m))
+                .show();
+    }
+
+    private void sendDeleteForPeer(final MailMessage m) {
+        final Account a = currentAccount();
+        if (a == null) {
+            Toast.makeText(this, L.t("Нет аккаунта"), Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final MailGroup g = groupChat ? db.group(threadKey) : null;
+        if (groupChat && g == null) {
+            Toast.makeText(this, L.t("Групповой чат не настроен"), Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final String to = groupChat ? GroupChat.join(GroupChat.recipients(db, a, g)) : peerEmail;
+        if (to == null || to.trim().length() == 0) {
+            Toast.makeText(this, L.t("Нет адреса получателя"), Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final String targetMsgid = m.msgid;
+        final long targetId = m.id;
+        LiveSync.hurry(this, accountId);
+        new Thread(() -> {
+            try {
+                if (g != null) {
+                    MailService.sendDeleteFor(ChatActivity.this, db, a, to, targetMsgid,
+                            1, threadKey, g.groupId);
+                } else {
+                    MailService.sendDeleteFor(ChatActivity.this, db, a, to, targetMsgid,
+                            1, threadKey, null);
+                }
+                ui.post(() -> {
+                    db.markDeletedForPeer(targetId);
+                    load();
+                    Toast.makeText(ChatActivity.this,
+                            L.t("Запрос на удаление отправлен"), Toast.LENGTH_SHORT).show();
+                });
+            } catch (final Throwable e) {
+                db.log(L.t("Удаление у собеседника"),
+                        L.t("Не удалось отправить запрос на удаление: ") + e);
+                ui.post(() -> Toast.makeText(ChatActivity.this,
+                        L.t("Не удалось отправить запрос на удаление"),
+                        Toast.LENGTH_LONG).show());
+            }
+        }).start();
+    }
+
+    /**
+     * Отправляет новую версию уже отправленного сообщения. Пока сервер не
+     * принял служебное письмо, исходный пузырь и его вложения не меняются.
+     */
+    private void sendEdit() {
+        if (editMsg == null || editSending) return;
+        final MailMessage target = editMsg;
+        if (target.msgid == null || target.msgid.length() == 0) return;
+        final String fText = input.getText().toString().trim();
+        final List<File> fAtts = new ArrayList<File>(pendingAttach);
+        if (fText.isEmpty() && fAtts.isEmpty()) {
+            Toast.makeText(this, L.t("Сообщение не может быть пустым"),
+                    Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final Account acc = currentAccount();
+        if (acc == null) {
+            Toast.makeText(this, L.t("Нет аккаунта"), Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final MailGroup g = groupChat ? db.group(threadKey) : null;
+        if (groupChat && g == null) {
+            Toast.makeText(this, L.t("Групповой чат не настроен"), Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final String to = groupChat ? GroupChat.join(GroupChat.recipients(db, acc, g)) : peerEmail;
+        if (to == null || to.trim().length() == 0) {
+            Toast.makeText(this, L.t("Нет адреса получателя"), Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (encOn()) {
+            long total = 0;
+            for (File f : fAtts) {
+                if (f != null && f.exists()) total += f.length();
+            }
+            long limit = E2EAttach.maxRawFor(acc.smtpHost);
+            if (total > limit) {
+                Toast.makeText(this, L.t("Слишком большие вложения для шифрования: ")
+                        + E2EAttach.mb(total) + L.t(" МБ, сервер примет не больше ")
+                        + E2EAttach.mb(limit) + L.t(" МБ (base64 добавляет треть)"),
+                        Toast.LENGTH_LONG).show();
+                return;
+            }
+        }
+        String displayBody;
+        boolean voiceOnly = fAtts.size() == 1 && looksVoice(fAtts.get(0));
+        if (fText.length() > 0) {
+            displayBody = fText;
+        } else if (fAtts.size() == 1) {
+            displayBody = voiceOnly ? "" : fileEmoji(fAtts.get(0)) + " " + fAtts.get(0).getName();
+        } else if (!fAtts.isEmpty()) {
+            displayBody = "📎 " + attachNames(fAtts);
+        } else {
+            displayBody = "";
+        }
+        String snip = displayBody.replace('\n', ' ').replace('\r', ' ')
+                .replaceAll("\\s+", " ").trim();
+        if (snip.length() == 0 && voiceOnly) snip = "🎤 " + L.t("Голосовое сообщение");
+        if (snip.length() > 120) snip = snip.substring(0, 120) + "…";
+        final String finalBody = displayBody;
+        final String finalSnippet = snip;
+        editSending = true;
+        LiveSync.hurry(this, accountId);
+        new Thread(() -> {
+            try {
+                if (g != null) {
+                    GroupChat.sendInvites(ChatActivity.this, db, acc, g, false);
+                    MailService.sendEditFor(ChatActivity.this, db, acc, to, fText, fAtts,
+                            1, threadKey, g.groupId, target.msgid);
+                } else {
+                    MailService.sendEditFor(ChatActivity.this, db, acc, to, fText, fAtts,
+                            1, threadKey, null, target.msgid);
+                }
+                ui.post(() -> {
+                    db.markEdited(target.id, finalBody, finalSnippet,
+                            !fAtts.isEmpty(), System.currentTimeMillis());
+                    replaceMessageAttachments(target.id, fAtts);
+                    // Пока шло письмо, пользователь мог отменить редактирование
+                    // или начать новое. Не трогаем уже другой композер.
+                    if (editMsg == target) finishEdit(true);
+                    load();
+                });
+            } catch (final Throwable e) {
+                ui.post(() -> {
+                    if (editMsg == target) {
+                        editSending = false;
+                        String msg = String.valueOf(e.getMessage());
+                        new AlertDialog.Builder(ChatActivity.this)
+                                .setTitle(L.t("Не удалось изменить сообщение"))
+                                .setMessage(msg)
+                                .setPositiveButton(L.t("Ок"), null)
+                                .setNeutralButton(L.t("Скопировать"), (d, w) -> Ui.copy(ChatActivity.this, msg))
+                                .show();
+                    }
+                });
+            }
+        }).start();
+    }
+
+    /** Заменяет вложения сообщения новым набором (после успешного изменения). */
+    private void replaceMessageAttachments(long messageId, List<File> files) {
+        db.deleteAttachmentsFor(messageId);
+        if (files == null) return;
+        for (File f : files) {
+            if (f == null || !f.exists()) continue;
+            AttachmentInfo ai = new AttachmentInfo();
+            ai.messageId = messageId;
+            ai.part = -1;
+            ai.name = f.getName();
+            ai.size = f.length();
+            String n = f.getName().toLowerCase(Locale.ROOT);
+            int dot = n.lastIndexOf('.');
+            String ext = dot > 0 ? n.substring(dot + 1) : "";
+            String mt = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext);
+            ai.mime = mt == null ? "application/octet-stream" : mt;
+            db.addAttachment(ai);
+            try {
+                AttachStore.storeLocal(this, db, ai, f);
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
     /** Повторная отправка неотправленного сообщения по кнопке на пузыре. */
     private void retry(final MailMessage m) {
         if (m == null || m.id <= 0 || m.state != MailMessage.ST_FAILED) return;
@@ -3444,6 +3744,11 @@ public class ChatActivity extends Activity {
 
     private void send() {
         if (debugChat || holdRecording) return;
+        if (editMsg != null) {
+            sendEdit();
+            return;
+        }
+        LiveSync.hurry(this, accountId);
         if (!groupChat && peerEmail.length() == 0) {
             Toast.makeText(this, L.t("Нет адреса получателя"), Toast.LENGTH_SHORT).show();
             return;

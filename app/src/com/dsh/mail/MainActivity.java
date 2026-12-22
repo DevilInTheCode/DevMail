@@ -286,7 +286,7 @@ public class MainActivity extends Activity {
 
         TextView report = (TextView) findViewById(R.id.btnReportProblem);
         if (report != null) {
-            report.setText(L.t("Сообщить о проблеме"));
+            report.setText(L.t("Передать привет"));
             report.setOnClickListener(v -> Ui.openUrl(this, Ui.PROBLEM_URL));
         }
 

@@ -759,6 +759,9 @@ public class MsgAdapter extends BaseAdapter {
         }
         View bubbleView = v.findViewById(R.id.bubble);
         bubbleView.setBackground(ctx.getResources().getDrawable(bubbleBg, ctx.getTheme()));
+        // Сообщение, удаление у собеседника которого уже запрошено, остаётся
+        // в истории, но становится полупрозрачным.
+        bubbleView.setAlpha(m.deletedForPeer ? 0.42f : 1f);
         TextView sender = (TextView) v.findViewById(R.id.sender);
         String who = m.peerName != null && m.peerName.trim().length() > 0
                 ? m.peerName : m.peerEmail;
@@ -846,6 +849,11 @@ public class MsgAdapter extends BaseAdapter {
         if (bubble != null) bubble.setOnLongClickListener(press);
         body.setOnLongClickListener(press);
         bindAttachments(v, m);
+        TextView editedMark = (TextView) v.findViewById(R.id.editedMark);
+        if (editedMark != null) {
+            editedMark.setText(L.t("изм."));
+            editedMark.setVisibility(m.editedAt > 0 ? View.VISIBLE : View.GONE);
+        }
         TextView meta = (TextView) v.findViewById(R.id.meta);
         meta.setText(Ui.timeShort(m.date));
         TextView dateMeta = (TextView) v.findViewById(R.id.dateMeta);

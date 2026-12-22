@@ -48,6 +48,9 @@ public final class LiveSync {
     /** Папка, в которой сейчас висит IDLE (для прерывания снаружи). */
     private volatile Folder idleFolder;
     private volatile boolean poked;
+    /** До какого времени этот ящик обновлять чаще обычного (после активности в чате). */
+    private volatile long hurryUntil;
+    private volatile boolean forceFull;
 
     private LiveSync(Context c, Account a) {
         ctx = c.getApplicationContext();
@@ -72,11 +75,34 @@ public final class LiveSync {
         for (LiveSync l : POOL) l.wake();
     }
 
+    /**
+     * Активная переписка в конкретном ящике: на минуту включаем более частый
+     * опрос и полную проверку, затем всё возвращается к обычному режиму.
+     */
+    public static synchronized void hurry(Context c, long accountId) {
+        hurry(c, accountId, 60000L);
+    }
+
+    public static synchronized void hurry(Context c, long accountId, long durationMs) {
+        if (c == null) return;
+        startPool(c);
+        long until = System.currentTimeMillis() + Math.max(1000L, durationMs);
+        for (LiveSync l : POOL) {
+            if (l.acc.id != accountId) continue;
+            l.hurryUntil = Math.max(l.hurryUntil, until);
+            l.forceFull = true;
+            l.wake();
+        }
+    }
+
     /** Разбудить поток: прервать паузу или снять IDLE, чтобы сразу проверить почту. */
     private void wake() {
         poked = true;
         Thread t = worker;
-        if (t != null) t.interrupt();
+        // Если разбудили из самого потока синхронизации (например, слушатель
+        // чата в ответ на новое письмо), не ставим ему флаг прерывания:
+        // иначе следующий сон/IDLE завершится лишним исключением.
+        if (t != null && t != Thread.currentThread()) t.interrupt();
         abortIdle(idleFolder);
     }
 
@@ -153,6 +179,10 @@ public final class LiveSync {
 
                 while (running) {
                     long now = System.currentTimeMillis();
+                    if (forceFull) {
+                        forceFull = false;
+                        lastFull = 0;
+                    }
                     if (lastFull == 0 || now - lastFull > fullSyncEvery()) {
                         lastFull = now;
                         try {
@@ -257,11 +287,11 @@ public final class LiveSync {
 
     /** Пауза между проверками, пока процесс жив, — всегда реальное время. */
     private long interval() {
-        return 3000;
+        return System.currentTimeMillis() < hurryUntil ? 1000 : 3000;
     }
 
     private long fullSyncEvery() {
-        return 120000;
+        return System.currentTimeMillis() < hurryUntil ? 3000 : 120000;
     }
 
     private void announce(int added) {
