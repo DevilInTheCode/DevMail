@@ -226,7 +226,7 @@ public final class E2E {
     /** Расшифровывает байты из {@link #encryptBytes}; null — ключ не тот или блок битый. */
     public static String decryptBytes(String key, byte[] all) {
         byte[] k = decodeKey(key);
-        if (k == null || all == null || all.length <= IV_LEN + 16) return null;
+        if (k == null || all == null || all.length < IV_LEN + 16) return null;
         try {
             byte[] iv = new byte[IV_LEN];
             System.arraycopy(all, 0, iv, 0, IV_LEN);
@@ -310,7 +310,7 @@ public final class E2E {
             byte[] all = android.util.Base64.decode(payload,
                     android.util.Base64.URL_SAFE | android.util.Base64.NO_WRAP
                             | android.util.Base64.NO_PADDING);
-            if (all == null || all.length <= IV_LEN + 16) return null;
+            if (all == null || all.length < IV_LEN + 16) return null;
             byte[] iv = new byte[IV_LEN];
             System.arraycopy(all, 0, iv, 0, IV_LEN);
             Cipher c = Cipher.getInstance("AES/GCM/NoPadding");

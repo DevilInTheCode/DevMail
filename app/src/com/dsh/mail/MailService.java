@@ -869,6 +869,20 @@ public final class MailService {
                     body = masked;
                 }
             }
+            if (enc && decryptedOk && body.length() == 0) {
+                // Письмо может состоять только из вложений: после снятия
+                // маскировки у него нет текста, но вложения уже должны
+                // расшифровываться. Показываем ту же подпись, что и для
+                // обычного зашифрованного письма без текста.
+                if (!atts.isEmpty()) {
+                    if (!voiceOnly(atts)) {
+                        body = "\uD83D\uDCE4 " + atts.get(0).name;
+                        if (atts.size() > 1) body += " +" + (atts.size() - 1);
+                    }
+                } else {
+                    body = L.t("(пустое сообщение)");
+                }
+            }
         }
         if (!enc && E2E.looksEncrypted(body)) {
             enc = true;
