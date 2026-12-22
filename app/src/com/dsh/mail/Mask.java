@@ -50,8 +50,13 @@ final class Mask {
     static final int EN_NATURE = 4;
     /** HTML-письмо с тепловой картой: не словарь, отдельный способ упаковки. */
     static final int HTML = 5;
+    /**
+     * Только маскировка меток BEGIN/END: тело остаётся обычным
+     * AES-256-GCM в случайных строках ~...~, без словарной подмены.
+     */
+    static final int HEADERS = 6;
 
-    static final int[] IDS = {RU_WORK, RU_NATURE, EN_WORK, EN_NATURE, HTML};
+    static final int[] IDS = {RU_WORK, RU_NATURE, EN_WORK, EN_NATURE, HTML, HEADERS};
     /** Наборы слов (для перебора при расшифровке и проверки «похоже на маскировку»). */
     private static final int[] WORD_IDS = {RU_WORK, RU_NATURE, EN_WORK, EN_NATURE};
 

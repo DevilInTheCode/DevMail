@@ -741,7 +741,10 @@ public class ChatActivity extends Activity {
         final android.widget.Spinner maskSpin =
                 (android.widget.Spinner) v.findViewById(R.id.encMaskDict);
         final TextView maskHint = (TextView) v.findViewById(R.id.encMaskHint);
+        final int[] maskIds = {Mask.HEADERS, Mask.RU_WORK, Mask.RU_NATURE,
+                Mask.EN_WORK, Mask.EN_NATURE, Mask.HTML};
         final String[] maskNames = {
+                L.t("Маскировать заголовки"),
                 L.t("Русские рабочие фразы"),
                 L.t("Русские фразы природа"),
                 L.t("English work words"),
@@ -755,14 +758,18 @@ public class ChatActivity extends Activity {
         final int maskNow = db.maskDict(threadKey);
         maskSw.setChecked(maskNow >= 1);
         maskSpin.setVisibility(maskNow >= 1 ? View.VISIBLE : View.GONE);
-        maskHint.setVisibility(maskNow >= 1 ? View.VISIBLE : View.GONE);
-        if (maskNow >= 1) {
-            maskSpin.setSelection(Math.min(maskNow, maskNames.length) - 1, false);
+        maskHint.setVisibility(View.VISIBLE);
+        int maskSel = 0;
+        for (int mi = 0; mi < maskIds.length; mi++) {
+            if (maskIds[mi] == maskNow) {
+                maskSel = mi;
+                break;
+            }
         }
+        if (maskNow >= 1) maskSpin.setSelection(maskSel, false);
         maskHint.setText(maskHintText(maskNow));
         if (maskNow >= 1) {
-            status.setText(status.getText() + "\n" + L.t("Маскировка: ")
-                    + maskNames[Math.min(maskNow, maskNames.length) - 1]);
+            status.setText(status.getText() + "\n" + L.t("Маскировка: ") + maskNames[maskSel]);
         }
         maskSw.setOnCheckedChangeListener((btn, checked) -> {
             if (checked) {
@@ -772,12 +779,12 @@ public class ChatActivity extends Activity {
                             Toast.LENGTH_LONG).show();
                     return;
                 }
-                int pick = maskSpin.getSelectedItemPosition() + 1;
-                if (pick < 1) pick = 1;
+                int pos = maskSpin.getSelectedItemPosition();
+                if (pos < 0 || pos >= maskIds.length) pos = 0;
+                int pick = maskIds[pos];
                 db.setMask(threadKey, pick, null);
                 maskSpin.setVisibility(View.VISIBLE);
                 maskHint.setVisibility(View.VISIBLE);
-                maskSpin.setSelection(pick - 1, false);
                 maskHint.setText(maskHintText(pick));
                 if (groupChat) {
                     resendGroupInvites();
@@ -791,7 +798,8 @@ public class ChatActivity extends Activity {
             } else {
                 db.setMask(threadKey, 0, null);
                 maskSpin.setVisibility(View.GONE);
-                maskHint.setVisibility(View.GONE);
+                maskHint.setVisibility(View.VISIBLE);
+                maskHint.setText(maskHintText(0));
                 if (groupChat) resendGroupInvites();
                 else sendMaskCommand();
                 Toast.makeText(this, L.t("Маскировка выключена — команда отправляется собеседнику"),
@@ -805,9 +813,11 @@ public class ChatActivity extends Activity {
                                        int position, long id) {
                 // Программный setSelection не должен перегенерировать seed:
                 // иначе уже отправленная ссылка перестанет подходить.
-                if (maskSw.isChecked() && db.maskDict(threadKey) != position + 1) {
-                    db.setMask(threadKey, position + 1, null);
-                    maskHint.setText(maskHintText(position + 1));
+                int picked = position >= 0 && position < maskIds.length
+                        ? maskIds[position] : Mask.HEADERS;
+                if (maskSw.isChecked() && db.maskDict(threadKey) != picked) {
+                    db.setMask(threadKey, picked, null);
+                    maskHint.setText(maskHintText(picked));
                     if (groupChat) resendGroupInvites();
                     else sendMaskCommand();
                 }
@@ -832,6 +842,16 @@ public class ChatActivity extends Activity {
         share.setOnClickListener(x -> {
             encDialog.dismiss();
             shareInvite();
+        });
+
+        TextView copyKey = (TextView) v.findViewById(R.id.encCopyKey);
+        if (groupChat) copyKey.setVisibility(View.GONE);
+        copyKey.setText(L.t("Скопировать ключ шифрования"));
+        copyKey.setOnClickListener(x -> {
+            String k = db.chatKey(threadKey);
+            if (k == null) k = ensureKey();
+            Ui.copy(this, k);
+            Toast.makeText(this, L.t("Ключ шифрования скопирован"), Toast.LENGTH_SHORT).show();
         });
 
         TextView scan = (TextView) v.findViewById(R.id.encScan);
@@ -879,16 +899,24 @@ public class ChatActivity extends Activity {
 
     /** Подсказка под списком маскировки зависит от выбранного способа. */
     private String maskHintText(int dict) {
-        if (groupChat) {
-            return L.t("Маскировка общая для всей группы. После изменения участникам автоматически уходят новые приглашения.");
-        }
-        if (dict == Mask.HTML) {
-            return L.t("Письмо будет выглядеть как деловой отчёт с цветной тепловой "
+        String base;
+        if (dict == Mask.HEADERS) {
+            base = L.t("Метки BEGIN/END заменяются случайными строками; текст остаётся зашифрованным AES-256-GCM.");
+        } else if (dict == 0) {
+            base = L.t("Без маскировки: блок AES-256-GCM в классических метках BEGIN DEVMAIL MESSAGE / END DEVMAIL MESSAGE. Заголовки не шифруются — этот режим понимает ПК.");
+        } else if (dict == Mask.HTML) {
+            base = L.t("Письмо будет выглядеть как деловой отчёт с цветной тепловой "
                     + "картой. Ключ у собеседника уже есть — новая ссылка не нужна.");
+        } else {
+            base = L.t("Письма будут выглядеть как обычные фразы: «Инженер отправил новый "
+                    + "отчёт». Команда маскировки уйдёт собеседнику автоматически, ключ менять "
+                    + "не нужно.");
         }
-        return L.t("Письма будут выглядеть как обычные фразы: «Инженер отправил новый "
-                + "отчёт». Команда маскировки уйдёт собеседнику автоматически, ключ менять "
-                + "не нужно.");
+        if (groupChat) {
+            return L.t("Маскировка общая для всей группы. После изменения участникам автоматически уходят новые приглашения.")
+                    + "\n" + base;
+        }
+        return base;
     }
 
     /** Отправляет команду маскировки текущим ключом, без новой ссылки. */
@@ -960,19 +988,35 @@ public class ChatActivity extends Activity {
     }
 
     private void pasteKey() {
+        String fail = L.t("В буфере нет ссылки-приглашения или ключа");
         try {
             ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
             if (cm == null || cm.getPrimaryClip() == null || cm.getPrimaryClip().getItemCount() == 0) {
-                Toast.makeText(this, L.t("В буфере нет ссылки-приглашения"), Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, fail, Toast.LENGTH_SHORT).show();
                 return;
             }
             String text = String.valueOf(cm.getPrimaryClip().getItemAt(0).coerceToText(this));
-            if (!applyInviteText(text)) {
-                Toast.makeText(this, L.t("В буфере нет ссылки-приглашения"), Toast.LENGTH_SHORT).show();
+            if (!applyInviteText(text) && !applyRawKey(text)) {
+                Toast.makeText(this, fail, Toast.LENGTH_SHORT).show();
             }
         } catch (Exception e) {
-            Toast.makeText(this, L.t("В буфере нет ссылки-приглашения"), Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, fail, Toast.LENGTH_SHORT).show();
         }
+    }
+
+    /** Принимает просто ключ шифрования (base64url), например скопированный с ПК. */
+    private boolean applyRawKey(String raw) {
+        String key = raw == null ? "" : raw.replaceAll("\\s+", "");
+        if (!E2E.validKey(key)) return false;
+        db.setChatKey(threadKey, key, true);
+        db.ensureMarkers(threadKey);
+        db.setAccepted(threadKey, true);
+        AttachStore.repairNames(this, db, threadKey, key);
+        db.retryDecrypt(threadKey, key);
+        applyEncUi();
+        load();
+        Toast.makeText(this, L.t("Ключ принят — диалог зашифрован"), Toast.LENGTH_LONG).show();
+        return true;
     }
 
     private void confirmResetKey() {

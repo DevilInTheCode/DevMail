@@ -75,6 +75,15 @@
             android:textColor="?attr/c_text" />
 
         <TextView
+            android:id="@+id/encCopyKey"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:minHeight="46dp"
+            android:textSize="15sp"
+            android:textColor="?attr/c_text" />
+
+        <TextView
             android:id="@+id/encScan"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"

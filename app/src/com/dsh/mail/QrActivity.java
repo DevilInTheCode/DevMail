@@ -38,7 +38,7 @@ public class QrActivity extends Activity {
         ((TextView) findViewById(R.id.qrHint)).setText(L.t(
                 "Собеседник сканирует код в DevMail — и диалог с вами становится зашифрованным. "
                         + "Тот же ключ можно отправить ссылкой.")
-                + (mask >= 1 ? "\n" + L.t("В ссылку также входит набор слов для маскировки.") : ""));
+                + (mask >= 1 ? "\n" + L.t("В ссылку также входит режим маскировки.") : ""));
         ((TextView) findViewById(R.id.qrEmail)).setText(email);
         ((TextView) findViewById(R.id.qrLink)).setText(link);
 

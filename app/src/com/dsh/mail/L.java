@@ -512,6 +512,8 @@ public final class L {
         DICT.put("Нет приложения для отправки", "No app to share with");
         DICT.put("Нет разрешения на запись в память", "No permission to write to storage");
         DICT.put("Поделиться ссылкой", "Share invite link");
+        DICT.put("Скопировать ключ шифрования", "Copy encryption key");
+        DICT.put("Ключ шифрования скопирован", "Encryption key copied");
         DICT.put("Сканировать QR-код", "Scan QR code");
         DICT.put("Вставить из буфера", "Paste from clipboard");
         DICT.put("Сбросить ключ", "Reset key");
@@ -535,6 +537,7 @@ public final class L {
         DICT.put("Ключ шифрования DevMail", "DevMail encryption key");
         DICT.put("Отправить ссылку-приглашение", "Send invite link");
         DICT.put("В буфере нет ссылки-приглашения", "No invite link in the clipboard");
+        DICT.put("В буфере нет ссылки-приглашения или ключа", "No invite link or key in the clipboard");
         DICT.put("Зашифрованное сообщение", "Encrypted message");
         DICT.put("Наведите камеру на QR-код из DevMail", "Point the camera at a DevMail QR code");
         DICT.put("Наведите камеру на QR-код", "Point the camera at a QR code");
@@ -593,6 +596,7 @@ public final class L {
         DICT.put("Система не открыла ссылку", "System did not open the link");
         DICT.put("Скопировать адрес", "Copy address");
         DICT.put("Использовать маскировку", "Use masking");
+        DICT.put("Маскировать заголовки", "Mask headers");
         DICT.put("Русские рабочие фразы", "Russian work phrases");
         DICT.put("Русские фразы природа", "Russian nature phrases");
         DICT.put("English work words", "English work words");
@@ -605,14 +609,18 @@ public final class L {
                 "Masking on — the command is being sent to the other side");
         DICT.put("Маскировка выключена — команда отправляется собеседнику",
                 "Masking off — the command is being sent to the other side");
-        DICT.put("В ссылку также входит набор слов для маскировки.",
-                "The link also carries the word list for masking.");
+        DICT.put("В ссылку также входит режим маскировки.",
+                "The link also carries the masking mode.");
         DICT.put("Не удалось замаскировать письмо", "Could not mask the message");
         DICT.put("Ссылка скопирована — откройте её в DevMail",
                 "Link copied — open it in DevMail");
         DICT.put("Ссылка скопирована", "Link copied");
         DICT.put("Новых писем нет", "No new mail");
         DICT.put("HTML-письмо с тепловой картой", "HTML email with heat map");
+        DICT.put("Метки BEGIN/END заменяются случайными строками; текст остаётся зашифрованным AES-256-GCM.",
+                "BEGIN/END markers are replaced with random lines; the text stays encrypted with AES-256-GCM.");
+        DICT.put("Без маскировки: блок AES-256-GCM в классических метках BEGIN DEVMAIL MESSAGE / END DEVMAIL MESSAGE. Заголовки не шифруются — этот режим понимает ПК.",
+                "No masking: an AES-256-GCM block with the classic BEGIN DEVMAIL MESSAGE / END DEVMAIL MESSAGE markers. Headers are not encrypted — this is the PC-compatible mode.");
         DICT.put("Письмо будет выглядеть как деловой отчёт с цветной тепловой картой. Ключ у собеседника уже есть — новая ссылка не нужна.",
                 "The message will look like a business report with a colour heat map. The other side already has the key — no new link is needed.");
         DICT.put("Письмо не влезло в тепловую карту — отправлено обычным шифрованным блоком",

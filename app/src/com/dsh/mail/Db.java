@@ -1659,7 +1659,7 @@ public class Db extends SQLiteOpenHelper {
         return null;
     }
 
-    /** Набор слов для маскировки: 0 — выключена, 1…4 — набор из MaskData. */
+    /** Режим маскировки: 0 — выключена, 1…5 — слова/HTML, 6 — только метки. */
     public int maskDict(String threadKey) {
         return cryptoInt(threadKey, "mask_dict");
     }

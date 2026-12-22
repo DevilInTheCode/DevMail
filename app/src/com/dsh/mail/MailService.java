@@ -2003,6 +2003,11 @@ public final class MailService {
                     db.log(L.t("Маскировка"), L.t("Письмо не влезло в тепловую карту — "
                             + "отправлено обычным шифрованным блоком"));
                 }
+            } else if (maskId == Mask.HEADERS) {
+                // Словарной подмены нет: тело уходит обычным зашифрованным
+                // блоком, но с случайными метками вместо BEGIN/END.
+                usedMask = Mask.HEADERS;
+                usedMaskSeed = maskSeed == null ? "" : maskSeed;
             } else if (maskId >= 1 && maskId <= Mask.IDS.length && maskSeed != null) {
                 masked = Mask.encode(cryptKey, maskId, maskSeed, full);
                 if (masked == null) {
@@ -2021,7 +2026,13 @@ public final class MailService {
                             && E2E.isValidMarkers(overrideMb, overrideMe)) {
                         mk = new String[]{overrideMb, overrideMe};
                     }
+                } else if (maskId == 0) {
+                    // Режим без маскировки: классические видимые метки
+                    // BEGIN/END, чтобы письмо можно было разобрать на ПК.
+                    mk = null;
                 } else {
+                    // Маскированные метки (режим HEADERS) и страховочный
+                    // fallback для фраз/HTML, которые не влезли.
                     mk = db.chatMarkers(threadForKey);
                     if (mk == null) mk = db.ensureMarkers(threadForKey);
                 }
