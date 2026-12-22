@@ -429,16 +429,33 @@ public class MsgAdapter extends BaseAdapter {
         notifyDataSetChanged();
     }
 
-    /** Старые голосовые могли сохранить в тексте техническое имя файла. */
-    private boolean isVoiceFilenameCaption(String text, List<AttachmentInfo> list) {
+    /** Старые версии подставляли в текст имя файла; в пузыре это лишнее. */
+    private boolean isFilenameCaption(String text, List<AttachmentInfo> list) {
         if (text == null || list == null || list.isEmpty()) return false;
         String s = text.trim();
         if (s.length() == 0) return false;
+        StringBuilder names = new StringBuilder();
+        String first = null;
         for (AttachmentInfo a : list) {
-            if (a == null || !a.isVoice()) continue;
+            if (a == null) continue;
             String n = a.name == null ? "" : a.name.trim();
-            if (n.length() > 0 && (s.equals("🎤 " + n) || s.equals("📤 " + n))) {
-                return true;
+            if (n.length() == 0) continue;
+            if (first == null) first = n;
+            if (names.length() > 0) names.append(", ");
+            names.append(n);
+        }
+        if (names.length() > 0) {
+            String joined = names.toString();
+            if (s.equals("📎 " + joined) || s.equals("📤 " + joined)) return true;
+            if (first != null
+                    && s.equals("📤 " + first + " +" + (list.size() - 1))) return true;
+        }
+        if (list.size() == 1) {
+            AttachmentInfo a = list.get(0);
+            String n = a == null || a.name == null ? "" : a.name.trim();
+            if (n.length() > 0 && s.endsWith(" " + n)) {
+                String prefix = s.substring(0, s.length() - n.length() - 1).trim();
+                if (prefix.length() > 0 && prefix.length() <= 4) return true;
             }
         }
         return false;
@@ -827,8 +844,8 @@ public class MsgAdapter extends BaseAdapter {
         boolean hasAtts = atts.get(m.id) != null && !atts.get(m.id).isEmpty();
         String empty = L.t("(пустое сообщение)");
         boolean protocol = GroupChat.isProtocolBody(m.body == null ? "" : m.body);
-        boolean voiceCaption = isVoiceFilenameCaption(text.toString(), atts.get(m.id));
-        body.setVisibility(protocol || voiceCaption || (hasAtts
+        boolean filenameCaption = isFilenameCaption(text.toString(), atts.get(m.id));
+        body.setVisibility(protocol || filenameCaption || (hasAtts
                 && (text.length() == 0 || empty.equals(text.toString())))
                 ? View.GONE : View.VISIBLE);
         body.setBackgroundResource(needle.length() == 0 && highlightId != 0 && m.id == highlightId

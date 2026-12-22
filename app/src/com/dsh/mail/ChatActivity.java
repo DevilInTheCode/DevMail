@@ -3638,17 +3638,10 @@ public class ChatActivity extends Activity {
                 return;
             }
         }
-        String displayBody;
+        // Имя файла в текст сообщения не подставляем: вложения показываются
+        // отдельными карточками, а подпись с именем ломалась при маскировке.
+        String displayBody = fText;
         boolean voiceOnly = fAtts.size() == 1 && looksVoice(fAtts.get(0));
-        if (fText.length() > 0) {
-            displayBody = fText;
-        } else if (fAtts.size() == 1) {
-            displayBody = voiceOnly ? "" : fileEmoji(fAtts.get(0)) + " " + fAtts.get(0).getName();
-        } else if (!fAtts.isEmpty()) {
-            displayBody = "📎 " + attachNames(fAtts);
-        } else {
-            displayBody = "";
-        }
         String snip = displayBody.replace('\n', ' ').replace('\r', ' ')
                 .replaceAll("\\s+", " ").trim();
         if (snip.length() == 0 && voiceOnly) snip = "🎤 " + L.t("Голосовое сообщение");
@@ -3784,18 +3777,31 @@ public class ChatActivity extends Activity {
         }).start();
     }
 
-    /** Текст письма без автоматической подписи к вложению (она нужна только в пузыре). */
+    /** Старые версии подставляли в текст имя файла; для повтора это не текст. */
+    private boolean isAutoFilenameCaption(String text, List<File> files) {
+        if (text == null || files == null || files.isEmpty()) return false;
+        String s = text.trim();
+        if (s.length() == 0) return false;
+        String names = attachNames(files);
+        if (names.length() > 0
+                && (s.equals("📎 " + names) || s.equals("📤 " + names))) return true;
+        File first = files.get(0);
+        if (first != null
+                && s.equals("📤 " + first.getName() + " +" + (files.size() - 1))) return true;
+        if (files.size() == 1 && first != null) {
+            String n = first.getName();
+            if (n.length() > 0 && s.endsWith(" " + n)) {
+                String prefix = s.substring(0, s.length() - n.length() - 1).trim();
+                if (prefix.length() > 0 && prefix.length() <= 4) return true;
+            }
+        }
+        return false;
+    }
+
     private String retryText(MailMessage m, List<File> files) {
         String text = m.body == null ? "" : m.body;
         if (files.isEmpty()) return text;
-        String caption;
-        if (files.size() == 1) {
-            File f = files.get(0);
-            caption = looksVoice(f) ? "" : fileEmoji(f) + " " + f.getName();
-        } else {
-            caption = "📎 " + attachNames(files);
-        }
-        return caption.length() > 0 && caption.equals(text) ? "" : text;
+        return isAutoFilenameCaption(text, files) ? "" : text;
     }
 
     private void send() {
@@ -3902,18 +3908,10 @@ public class ChatActivity extends Activity {
         loc.peerEmail = groupChat ? acc.email : fTo;
         loc.subject = "";
         loc.date = System.currentTimeMillis();
-        String body;
+        // Тело пузыря — только набранный текст. Вложения идут карточками,
+        // их имена в тело не попадают.
+        String body = fText;
         boolean voiceOnly = fAtts.size() == 1 && looksVoice(fAtts.get(0));
-        if (fText.length() > 0) {
-            body = fText;
-        } else if (fAtts.size() == 1) {
-            // У голосовых техническое имя файла не показываем.
-            body = voiceOnly ? "" : fileEmoji(fAtts.get(0)) + " " + fAtts.get(0).getName();
-        } else if (!fAtts.isEmpty()) {
-            body = "📎 " + attachNames(fAtts);
-        } else {
-            body = "";
-        }
         loc.body = body;
         String snip = body.replace('\n', ' ').replace('\r', ' ').replaceAll("\\s+", " ").trim();
         if (snip.length() == 0 && voiceOnly) {

@@ -800,15 +800,10 @@ public final class MailService {
             if (raw != null) raw.delete();
             return false;
         }
-        if (body.length() == 0) {
-            if (!atts.isEmpty()) {
-                if (!voiceOnly(atts)) {
-                    body = "\uD83D\uDCE4 " + atts.get(0).name;
-                    if (atts.size() > 1) body += " +" + (atts.size() - 1);
-                }
-            } else {
-                body = L.t("(пустое сообщение)");
-            }
+        // Сообщение только с вложениями остаётся без текста: имя файла
+        // в пузырь не подставляем (при маскировке оно могло не расшифроваться).
+        if (body.length() == 0 && atts.isEmpty()) {
+            body = L.t("(пустое сообщение)");
         }
 
         // Быстрое сопряжение: письмо зашифровано транспортным ключом из
@@ -869,19 +864,8 @@ public final class MailService {
                     body = masked;
                 }
             }
-            if (enc && decryptedOk && body.length() == 0) {
-                // Письмо может состоять только из вложений: после снятия
-                // маскировки у него нет текста, но вложения уже должны
-                // расшифровываться. Показываем ту же подпись, что и для
-                // обычного зашифрованного письма без текста.
-                if (!atts.isEmpty()) {
-                    if (!voiceOnly(atts)) {
-                        body = "\uD83D\uDCE4 " + atts.get(0).name;
-                        if (atts.size() > 1) body += " +" + (atts.size() - 1);
-                    }
-                } else {
-                    body = L.t("(пустое сообщение)");
-                }
+            if (enc && decryptedOk && body.length() == 0 && atts.isEmpty()) {
+                body = L.t("(пустое сообщение)");
             }
         }
         if (!enc && E2E.looksEncrypted(body)) {
@@ -901,15 +885,8 @@ public final class MailService {
                 // Бывает пустое тело: письмо состояло только из вложения.
                 decryptedOk = true;
                 body = decoded;
-                if (body.length() == 0) {
-                    if (!atts.isEmpty()) {
-                        if (!voiceOnly(atts)) {
-                            body = "\uD83D\uDCE4 " + atts.get(0).name;
-                            if (atts.size() > 1) body += " +" + (atts.size() - 1);
-                        }
-                    } else {
-                        body = L.t("(пустое сообщение)");
-                    }
+                if (body.length() == 0 && atts.isEmpty()) {
+                    body = L.t("(пустое сообщение)");
                 }
             } else {
                 encRaw = body;
