@@ -43,6 +43,7 @@ import android.webkit.MimeTypeMap;
 import android.widget.AbsListView;
 import android.content.res.ColorStateList;
 import android.widget.EditText;
+import android.widget.CheckBox;
 import android.widget.GridLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -487,15 +488,26 @@ public class ChatActivity extends Activity {
 
     /** Убираем письма из чата, но сам диалог оставляем в списке пустым. */
     private void confirmClearChat() {
-        final boolean[] remoteClear = new boolean[]{false};
+        // Своя разметка, а не setMultiChoiceItems: на некоторых прошивках
+        // список с одним пунктом не показывается рядом с сообщением.
+        final CheckBox peerClear = new CheckBox(this);
+        peerClear.setText(L.t("Очистить у собеседника"));
+        peerClear.setChecked(false);
+        TextView hint = new TextView(this);
+        hint.setText(L.t("Сообщения этого диалога будут удалены на этом телефоне. Чат останется в списке, новые письма появятся здесь же."));
+        hint.setPadding(0, Ui.dp(this, 4), 0, 0);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        int pad = Ui.dp(this, 20);
+        box.setPadding(pad, Ui.dp(this, 8), pad, Ui.dp(this, 4));
+        box.addView(peerClear);
+        box.addView(hint);
         new AlertDialog.Builder(this)
                 .setTitle(L.t("Очистить диалог?"))
-                .setMessage(L.t("Сообщения этого диалога будут удалены на этом телефоне. Чат останется в списке, новые письма появятся здесь же."))
-                .setMultiChoiceItems(new String[]{L.t("Очистить у собеседника")},
-                        new boolean[]{false}, (d, which, checked) -> remoteClear[0] = checked)
+                .setView(box)
                 .setNegativeButton(L.t("Отмена"), null)
                 .setPositiveButton(L.t("Очистить"), (d, w) -> {
-                    final boolean askPeer = remoteClear[0];
+                    final boolean askPeer = peerClear.isChecked();
                     drafts().edit().remove(threadKey).apply();
                     input.setText("");
                     pendingAttach.clear();
